@@ -19,7 +19,11 @@ logger = logging.getLogger("smartcare.detector")
 
 MQTT_HOST = os.getenv("MQTT_HOST", "127.0.0.1")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
-MQTT_PREFIX = os.getenv("SMARTCARE_DETECTION_INPUT", "smartcare/v1/validated").rstrip("/")
+MQTT_USERNAME = os.getenv("MQTT_USERNAME") or None
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD") or None
+# The API WAR publishes smartcare/v1/persisted/<deviceId> after each successful MongoDB
+# write; the Node-RED "validated" topic no longer exists.
+MQTT_PREFIX = os.getenv("SMARTCARE_DETECTION_INPUT", "smartcare/v1/persisted").rstrip("/")
 MQTT_TOPIC = f"{MQTT_PREFIX}/+"
 MQTT_EVENTS_TOPIC = "smartcare/v1/detection/events"
 
@@ -114,20 +118,30 @@ def on_message(client, userdata, msg):
 
 
 
-def acquire_instance_lock():
-    """Prevent two local detector instances on Windows."""
-    import msvcrt
+def acquire_instance_lock(lock_path=None):
+    """Prevent two detector instances on the same host (Windows and Linux/Ubuntu)."""
     import tempfile
 
-    lock_path = Path(tempfile.gettempdir()) / "smartcare-duration-detector.lock"
+    if lock_path is None:
+        lock_path = Path(
+            os.getenv("SMARTCARE_DETECTOR_LOCK")
+            or Path(tempfile.gettempdir()) / "smartcare-duration-detector.lock"
+        )
     lock_file = open(lock_path, "a+b")
 
     try:
-        lock_file.seek(0)
-        lock_file.write(b"0")
-        lock_file.flush()
-        lock_file.seek(0)
-        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+        if os.name == "nt":
+            import msvcrt
+
+            lock_file.seek(0)
+            lock_file.write(b"0")
+            lock_file.flush()
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         lock_file.close()
         raise RuntimeError(
@@ -154,6 +168,8 @@ def run_detector():
 
     client.on_connect = on_connect
     client.on_message = on_message
+    if MQTT_USERNAME:
+        client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
 
     logger.info(
         "Connecting to MQTT broker %s:%s",
