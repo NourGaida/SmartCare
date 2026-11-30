@@ -1,0 +1,64 @@
+# SmartCare native WildFly configuration (no Caddy, no Nginx, no Node-RED).
+# Applied once at image build time against an embedded server; runtime values come
+# from environment variables so no secret is baked into the image.
+#
+#   SMARTCARE_KEYSTORE_PATH       PKCS#12 key store with the public certificate chain
+#   SMARTCARE_KEYSTORE_PASSWORD   its password (also used for the private key entry)
+#   SMARTCARE_HSTS                Strict-Transport-Security value (default one year)
+#   SMARTCARE_ACME_WEBROOT        directory served at /.well-known/acme-challenge/
+#
+embed-server --server-config=standalone.xml --std-out=discard
+
+batch
+
+# --- TLS: Elytron key store -> key manager -> server SSL context -> Undertow HTTPS --------
+/subsystem=elytron/key-store=smartcareKS:add(path="${env.SMARTCARE_KEYSTORE_PATH:/opt/smartcare/tls/keystore.p12}", type=PKCS12, credential-reference={clear-text="${env.SMARTCARE_KEYSTORE_PASSWORD}"})
+/subsystem=elytron/key-manager=smartcareKM:add(key-store=smartcareKS, credential-reference={clear-text="${env.SMARTCARE_KEYSTORE_PASSWORD}"})
+/subsystem=elytron/server-ssl-context=smartcareSSC:add(key-manager=smartcareKM, protocols=["TLSv1.3","TLSv1.2"], cipher-suite-filter="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256", cipher-suite-names="TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256")
+/subsystem=undertow/server=default-server/https-listener=https:write-attribute(name=ssl-context, value=smartcareSSC)
+
+# WildFly faces clients directly: never trust X-Forwarded-* headers.
+/subsystem=undertow/server=default-server/http-listener=default:write-attribute(name=proxy-address-forwarding, value=false)
+
+# --- Response headers: HSTS on every HTTPS response (pages, API, redirects, errors) ------
+/subsystem=undertow/configuration=filter/response-header=hsts:add(header-name="Strict-Transport-Security", header-value="${env.SMARTCARE_HSTS:max-age=31536000}")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=hsts:add(predicate="secure", priority=1)
+/subsystem=undertow/configuration=filter/response-header=nosniff:add(header-name="X-Content-Type-Options", header-value="nosniff")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=nosniff:add(priority=2)
+/subsystem=undertow/configuration=filter/response-header=frame-options:add(header-name="X-Frame-Options", header-value="DENY")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=frame-options:add(priority=3)
+/subsystem=undertow/configuration=filter/response-header=referrer-policy:add(header-name="Referrer-Policy", header-value="strict-origin-when-cross-origin")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=referrer-policy:add(priority=4)
+/subsystem=undertow/configuration=filter/response-header=csp:add(header-name="Content-Security-Policy", header-value="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=csp:add(priority=5)
+/subsystem=undertow/configuration=filter/response-header=permissions-policy:add(header-name="Permissions-Policy", header-value="geolocation=(), microphone=(), camera=()")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=permissions-policy:add(priority=6)
+
+# --- Routing ------------------------------------------------------------------------------
+# Plain HTTP only serves ACME challenges and loopback traffic (API -> IAM introspection);
+# everything else is redirected to HTTPS on the standard port.
+/subsystem=undertow/configuration=filter/expression-filter=https-redirect:add(expression="redirect('https://%v%U%q')")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=https-redirect:add(predicate="not secure and not path-prefix('/.well-known/acme-challenge') and not regex(pattern='^(127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1)$', value=%a, full-match=true)", priority=10)
+
+# The IAM introspection endpoint is private: hidden from every non-loopback client.
+/subsystem=undertow/configuration=filter/expression-filter=private-iam:add(expression="response-code(404)")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=private-iam:add(predicate="path-prefix('/iam/api/internal') and not regex(pattern='^(127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1)$', value=%a, full-match=true)", priority=11)
+
+# "/" opens the patient portal (the PWAs stay at /smartcare/frontends/...).
+/subsystem=undertow/server=default-server/host=default-host/location=\/:remove
+/subsystem=undertow/configuration=filter/expression-filter=root-redirect:add(expression="redirect('/smartcare/frontends/frontoffice/')")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=root-redirect:add(predicate="path('/')", priority=20)
+
+# ACME HTTP-01 challenges for certificate issuance and renewal without a proxy.
+/subsystem=undertow/configuration=handler/file=acme-challenge:add(path="${env.SMARTCARE_ACME_WEBROOT:/opt/smartcare/acme}/.well-known/acme-challenge", directory-listing=false)
+/subsystem=undertow/server=default-server/host=default-host/location=\/.well-known\/acme-challenge:add(handler=acme-challenge)
+
+# --- Deployments: stable, explicit, survive container re-creation --------------------------
+# Release tooling writes smartcare-api.war / smartcare-iam.war plus .dodeploy markers into
+# the mounted deployments directory; nothing is auto-deployed by accident.
+/subsystem=deployment-scanner/scanner=default:write-attribute(name=auto-deploy-zipped, value=false)
+/subsystem=deployment-scanner/scanner=default:write-attribute(name=scan-interval, value=2000)
+/subsystem=deployment-scanner/scanner=default:write-attribute(name=deployment-timeout, value=300)
+
+run-batch
+stop-embedded-server
