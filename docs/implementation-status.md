@@ -39,9 +39,17 @@ Sections 4–21 constitute a large multi-phase program (MLflow lifecycle, datase
 - **Tests integrated** (base + migration's V1 persisted): `iot/mlops/tests/test_mqtt_inference.py`, `iot/mlops/tests/test_inference.py`.
 - **Evidence:** `pip install -r iot/mlops/requirements-test.txt` (fastapi 0.165.0, scikit-learn 1.9.1, numpy 2.5.5, pandas 3.1.1, pydantic 2.14.4); `python -m pytest iot/mlops/tests iot/detection/tests iot/simulator/tests` → **99 passed, 1 skipped (opt-in CPU timing), 23 subtests**. Status: the two §12/§13 items **PASS**; the remaining §13 items (bounded queues, non-blocking callbacks, retries/backpressure, reconnection, dedup/idempotency, buffer expiry) are **NOT IMPLEMENTED**.
 
+### §12 (FastAPI request hardening) + §15 (clinical safety) — tests added
+- **Real bug fixed:** non-finite input (`NaN`/`Infinity`) was rejected by pydantic but FastAPI's default handler echoed the raw value and the 422 body failed to serialize → **HTTP 500**. Added a `RequestValidationError` handler that drops the un-serialisable `input`/`ctx`, so non-finite input is a clean **422** (the §12 "NaN/Infinity → 500" finding).
+- Added `allow_inf_nan=False` on `heartRate`/`spo2`; `deviceId` max length 64; measurements list hard cap 128; **model checksum** (sha256) computed at load, exposed in `/model-info` + `/health/ready`, and optionally verified against `SMARTCARE_MODEL_SHA256` (refuse to serve a non-approved artifact — §11/§12); **liveness** `/health/live` and **readiness** `/health/ready`.
+- §15 regressions: `/predict` returns `clinicalAlert:false`/`mode:shadow` even for extreme input; `/model-info` `clinicalValidation:false`; the shadow consumer never calls `publish()`; the rule detector source has no ML coupling (`mqtt_inference`/`iot.mlops.api`/`/predict` absent).
+- Already present on `feat/mlops-validation` and now under test here: bounds/required-field 422s, window-size/consecutive-timestamp checks, **offline↔online feature parity (§10)**, **threshold = recorded validation p95 (§11)**, version/corruption model rejection, latency gate.
+- **Evidence:** `python -m pytest iot/mlops/tests iot/detection/tests iot/simulator/tests` → **113 passed, 1 skipped, 23 subtests** (new files `test_inference_hardening.py`, `test_clinical_safety.py`). Status: these §12/§15 items **PASS**.
+- Still **NOT IMPLEMENTED** (§12/§13): async/non-blocking inference workers, bounded queues + backpressure, bounded retries, broker reconnection, buffer expiry/memory caps, structured logs + correlation IDs + Prometheus metrics, concurrency limits.
+
 ## Next phases (not yet done — honest)
-- Remaining §13 consumer hardening (non-blocking workers, bounded queues, retries/backpressure, reconnection, buffer expiry) and §12 FastAPI request hardening (finite checks, 422s, limits).
-- §5/§14 MQTT contracts, patient-isolation window identity (device+boot+assignment), prediction persistence pipeline.
+- Remaining §13 consumer concurrency/resilience hardening (workers, queues, retries, reconnection, buffer expiry) + §12 observability (structured logs, correlation IDs, metrics).
+- §5/§14 MQTT contracts, patient-isolation window identity (device+boot+assignment) + prediction persistence pipeline.
 - §7 WildFly Elytron HTTPS + ACME + security headers (several parts BLOCKED: trusted TLS for `smart-care.duckdns.org`, DNS).
 - §9–§11 dataset re-engineering (patient-level splits, SHA-256 manifests), shared feature module + parity tests, MLflow lifecycle.
 - §12 FastAPI hardening + §15 clinical-safety regression tests.
