@@ -22,6 +22,7 @@ MQTT_USERNAME = os.getenv("MQTT_USERNAME") or None
 MQTT_PASSWORD = os.getenv("MQTT_PASSWORD") or None
 TOPIC = os.getenv("SMARTCARE_ML_INPUT_TOPIC", "smartcare/v1/persisted/+")
 API_URL = os.getenv("SMARTCARE_ML_API_URL", "http://127.0.0.1:8001/predict")
+REQUEST_TIMEOUT_SECONDS = 10
 
 WINDOW_SIZE = 5
 
@@ -126,7 +127,7 @@ def on_message(client, userdata, msg):
         response = requests.post(
             API_URL,
             json=payload,
-            timeout=10,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
 
@@ -146,12 +147,19 @@ def on_message(client, userdata, msg):
         print("FastAPI request failed:", exc)
 
 
-client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-client.on_connect = on_connect
-client.on_message = on_message
-if MQTT_USERNAME:
-    client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
+def main():
+    # Entry point only: importing this module must never open a broker connection
+    # or start the loop, so the handlers can be unit-tested in isolation.
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    client.on_connect = on_connect
+    client.on_message = on_message
+    if MQTT_USERNAME:
+        client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
 
-client.connect(BROKER, PORT, 60)
-print("SmartCare MQTT inference consumer started...")
-client.loop_forever()
+    client.connect(BROKER, PORT, 60)
+    print("SmartCare MQTT inference consumer started...")
+    client.loop_forever()
+
+
+if __name__ == "__main__":
+    main()
