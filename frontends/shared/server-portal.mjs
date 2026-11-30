@@ -1,5 +1,15 @@
 import { createServerAuth } from './server-auth.mjs';
 
+// Care data comes from the API WAR (/smartcare/api/ beside the PWA, or /api/ behind the
+// local Nginx profile); identity always comes from the IAM WAR at /iam/api/ on the same
+// origin, so the HttpOnly SMARTCARE_SESSION cookie (Path=/) reaches both.
+export function serverBaseUrls(moduleUrl = import.meta.url) {
+  return {
+    apiBaseUrl: new URL('../../api/', moduleUrl),
+    iamBaseUrl: new URL('/iam/api/', moduleUrl)
+  };
+}
+
 export function mountServerPortal(portal, {
   auth,
   loadPatientHistory = () => import('../frontoffice/server-history.mjs'),
@@ -7,8 +17,8 @@ export function mountServerPortal(portal, {
 } = {}) {
   const isPatientPortal = portal === 'frontoffice';
   const allowedRoles = isPatientPortal ? ['patient'] : ['professional', 'administrator'];
-  const apiBaseUrl = new URL('../../api/', import.meta.url);
-  auth = auth || createServerAuth(apiBaseUrl);
+  const { apiBaseUrl, iamBaseUrl } = serverBaseUrls();
+  auth = auth || createServerAuth(iamBaseUrl);
   const card = document.querySelector('.welcome-card');
   const form = document.querySelector('#login-form');
   const submit = document.querySelector('#login-submit');
