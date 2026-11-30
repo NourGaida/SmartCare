@@ -18,7 +18,9 @@ Sections 4–21 constitute a large multi-phase program (MLflow lifecycle, datase
 | 1. Protect Git state & baseline (§2) | PASS | Migration content intact (`git diff backup/wildfly-migration-wip feature/wildfly-ci` empty; trees `dc0aec2…`). Remotes fetched. Integration branch `feat/production-mlops-integration` created. |
 | 2. Analyze & integrate branches (§2) | PARTIAL | `origin/feature/mlops-mqtt-inference` and `origin/feat/connected-care` already merged (0 commits ahead). `origin/feat/mlops-validation` net-new value **integrated by reconciliation** (not blind merge): `requirements-test.txt`, `tests/test_mqtt_inference.py` (base + V1), `tests/test_inference.py`, `main.py` `load_model` hardening, `mqtt_inference.py` import-safety/`REQUEST_TIMEOUT_SECONDS`. Still pending: `docs/iot/mlops-validation.md`, model-status frontend, and that branch's `ci.yml`/`server-portal.mjs` edits. |
 | 3. Fix confirmed blockers (§6, §8) | PARTIAL | §6 **DONE**. §8 missing-file **DONE**; image build **NOT VERIFIED**. |
-| 4–21. (architecture, HTTPS, MLOps, security, CI/CD, migration, monitoring) | NOT IMPLEMENTED | Scoped as subsequent phases; see "Next phases". |
+| §12/§13 inference hardening (subset) | PARTIAL | Import-safe consumer + safe model loading + request hardening + clinical-safety tests **DONE** (below). Consumer concurrency/resilience **NOT IMPLEMENTED**. |
+| §14 patient-isolation window identity | NOT IMPLEMENTED | Design recorded below; needs a cross-stack change (Java attaches a trusted assignmentId; consumer keys on it). |
+| 4,5,7,9,10,11,16–21 (architecture, HTTPS, dataset/MLflow, security, CI/CD, migration, monitoring) | NOT IMPLEMENTED / BLOCKED | Several BLOCKED locally (Lightsail, DNS, TLS, GitHub Actions, prod Mongo). See "Next phases" + "Externally blocked". Note §10 feature-parity and §11 threshold-reproducibility are **partially covered by existing tests**. |
 
 ## Resolved this session (with evidence)
 
@@ -57,3 +59,29 @@ Sections 4–21 constitute a large multi-phase program (MLflow lifecycle, datase
 
 ## Externally blocked (cannot verify locally)
 AWS Lightsail access, DNS for `smart-care.duckdns.org`, trusted/ACME TLS issuance, GitHub Actions execution, production MongoDB existing-volume auth migration. These remain `BLOCKED`/`NOT VERIFIED` until run in their real environment.
+
+## §14 — patient-isolation window identity (design, NOT IMPLEMENTED)
+**Problem (confirmed):** `MqttReceiver.notifyDetector()` republishes the raw device payload verbatim to `smartcare/v1/persisted/<deviceId>`; it carries only `deviceId`+`bootId`. The shadow consumer therefore keys V1 windows by `(deviceId, "boot:"+bootId)`. On device reassignment within one boot, two patients' samples can enter the same window — the §14 safety hole.
+**Required change (cross-stack):**
+1. Java resolves the authoritative assignment at persist time (reuse `ownership` resolver / `device_ownership`), mints a **trusted opaque `assignmentId`**, and includes it in the persisted JSON (never trust a device-supplied patientId).
+2. Consumer `normalise()` sets `windowOwner = assignmentId` and keys windows by `(deviceId, bootId, assignmentId)`; reset/flush the window on assignmentId change, boot change, invalid sample, gap, or assignment termination.
+3. Tests: Java integration test that the persisted message carries the resolved assignmentId and that it changes on reassignment; Python test that a reassignment mid-boot starts a fresh window and never mixes owners.
+**Why deferred:** correct only as an integration-tested unit across Java + Python; not shipped half-done.
+
+## Section 24 — Final verdict (as of 2026-12-01, branch `feat/production-mlops-integration`)
+Evidence-backed answers to the 15 questions:
+1. **Ready for commit?** YES — the work done here is committed in focused commits under `NOURSHILI-debug`.
+2. **Ready for push?** Holding — not pushed per instruction; branch is push-ready (no `main` changes).
+3. **Ready for reviewed PR?** PARTIAL — the done slices are PR-ready; the program as a whole is not complete.
+4. **Full local CI-equivalent verification passed?** PARTIAL — Java `mvn test` 81/81 + core/iam; Python `pytest` 113 passed/1 skipped; frontend 96/96 (migration phase). NOT run locally: Docker image builds, compose-up profiles, shellcheck (Bash unavailable here), GitHub Actions.
+5. **Node-RED removed from new architecture?** YES (two-WAR migration; flows archived to `docs/archive/node-red-gateway/`).
+6. **Caddy Basic-Auth dependency removed?** PARTIAL — not in the new runtime definition; WildFly-native HTTPS serving of the portals is NOT VERIFIED locally.
+7. **WildFly HTTPS validated?** NO — §7 Elytron/ACME NOT IMPLEMENTED; BLOCKED (trusted TLS/DNS).
+8. **Complete IoT-to-ML pipeline functional?** PARTIAL — ingestion→persist→shadow-scoring handlers unit-tested; full broker-to-API e2e NOT VERIFIED (no container e2e run).
+9. **Predictions persisted and access-controlled?** NO — §14 prediction-persistence pipeline NOT IMPLEMENTED.
+10. **Model reproducible and versioned?** PARTIAL — threshold = recorded validation p95 and checksum pinning tested; full dataset manifests/DVC (§9) NOT IMPLEMENTED.
+11. **MLflow integrated?** NO — §11 NOT IMPLEMENTED.
+12. **CI/CD and rollback complete?** PARTIAL — migration added build-once/release-bundle + release-smoke jobs; immutable-release provenance and isolated rollback test NOT VERIFIED here.
+13. **Production migration safe?** NOT VERIFIED — runbook/scripts partly exist (`deploy/scripts/*`); existing-volume Mongo auth migration BLOCKED (needs isolated prod-copy).
+14. **What remains before Lightsail deployment?** §7 HTTPS/ACME, §14 assignment identity + prediction persistence, §16 MQTT/Mongo least-privilege, §9–§11 dataset/MLflow, §17 immutable releases, §18 migration dry-run on a prod-copy, §19–§20 resource limits + monitoring.
+15. **Which claims remain externally unverified?** Everything requiring Lightsail, DNS, trusted TLS, GitHub Actions, and the production Mongo volume (see "Externally blocked").
