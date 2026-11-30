@@ -3,7 +3,7 @@ param(
     [string]$BootId = [guid]::NewGuid().ToString(),
     [long]$Sequence = 1,
     [string]$BrokerContainer = "smartcare-mosquitto",
-    [string]$TopicPrefix = "smartcare/v1/validated",
+    [string]$TopicPrefix = "smartcare/v1/raw",
     [string]$AcquiredAtUtc = [DateTimeOffset]::UtcNow.ToString("o"),
     [ValidateSet("good", "invalid")]
     [string]$Quality = "good",

@@ -1,3 +1,25 @@
+# Retired: Node-RED MQTT gateway
+
+> **Status: retired on 30 November 2026.** Nothing in the runtime, Compose files or
+> scripts starts Node-RED any more. Its responsibilities moved into the API WAR
+> (`middleware/api/src/main/java/com/smartcare/api/ingestion/`). This folder keeps the
+> exported flow (`flows.json`) and the earlier review as evidence for the migration.
+
+| Node-RED responsibility | Java replacement (api-1.0.war) | Covered by |
+|---|---|---|
+| Subscribe to `smartcare/v1/raw/#` (QoS 1) | `MqttReceiver`, default `MQTT_TOPIC=smartcare/v1/raw/#` | `MqttReceiverIntegrationTest`, `SequenceTrackerTest` |
+| JSON object, `schemaVersion == 1` | `MeasurementMessageHandler` (8 KiB cap) | `MeasurementMessageHandlerTest` |
+| `deviceId`, `bootId`, integer `sequence >= 1` | same, exact integral check | `MeasurementMessageHandlerTest` |
+| Topic suffix must equal `deviceId` | `topicMatches` (`topic_mismatch`) | `MeasurementMessageHandlerTest` |
+| `acquiredAtUtc` parseable | stricter: ISO-8601 with offset, accepted `clockStatus`, non-blank `source` | `MeasurementMessageHandlerTest` |
+| `quality` good/invalid, ranges, null readings + reason | same rules; integers required for V1 | `MeasurementMessageHandlerTest` |
+| In-memory "duplicate or old sequence" | exact duplicates: MongoDB unique index (survives restarts); late samples: stored, counted as `outOfOrder`, **not** forwarded to the rule detector (`SequenceTracker`) | `MeasurementRepositoryTest`, `SequenceTrackerTest` |
+| Publish `smartcare/v1/validated/<id>` | replaced by `smartcare/v1/persisted/<id>`, published only after the MongoDB write | `ConnectedCareResourceTest`, detector default input |
+| Publish `smartcare/v1/rejected/<id>` with the original message | minimised notice (reason, deviceId, sequence, time) without echoing the payload (`RejectionEvent`) | `SequenceTrackerTest` |
+| Debug sidebar | `/smartcare/api/health/ingestion` counters (`rejectedByReason`, `outOfOrder`, …) | `IngestionHealthSourceTest` |
+
+---
+
 # SmartCare MQTT Validation Gateway
 
 This directory contains the **Node-RED validation gateway** for SmartCare. The gateway receives raw measurements from IoT devices or the Python simulator, checks their message structure and basic validity, and republishes them to separate MQTT topics for accepted and rejected messages.

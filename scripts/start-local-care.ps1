@@ -17,7 +17,12 @@ $env:MONGODB_URI = 'mongodb://127.0.0.1:27017'
 $env:MONGODB_DATABASE = $Database
 $env:MQTT_BROKER_URL = 'tcp://127.0.0.1:1885'
 $env:MQTT_CLIENT_ID = 'smartcare-connected-care'
-$env:MQTT_TOPIC = 'smartcare/v1/validated/#'
+# Devices publish to the raw topic; the API WAR validates them itself (no Node-RED).
+$env:MQTT_TOPIC = 'smartcare/v1/raw/#'
+# Shared API -> IAM secret for this local run only (both WARs read it from the environment).
+$tokenBytes = New-Object byte[] 36
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($tokenBytes)
+$env:SMARTCARE_SERVICE_TOKEN = [Convert]::ToBase64String($tokenBytes)
 $env:MQTT_ENABLED = 'true'
 $env:SMARTCARE_SIMULATOR_PYTHON = $python
 $env:SMARTCARE_SIMULATOR_SCRIPT = (Resolve-Path .\iot\simulator\simulator.py).Path
@@ -51,13 +56,15 @@ if ((Test-LocalPort 8085) -or (Test-LocalPort 9995)) {
 docker exec smartcare-mongodb mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | Out-Null
 if ($LASTEXITCODE) { throw 'Initialize the local database first with scripts\init-local-care.ps1.' }
 docker compose -f iot/broker/compose.connected.yml up -d
-if ($LASTEXITCODE) { throw 'Could not start the local MQTT gateway.' }
-Wait-Status 'http://127.0.0.1:1886/' { param($reply) [bool]$reply }
+if ($LASTEXITCODE) { throw 'Could not start the local MQTT broker.' }
+for ($attempt = 1; $attempt -le 30 -and -not (Test-LocalPort 1885); $attempt++) { Start-Sleep -Seconds 1 }
+if (-not (Test-LocalPort 1885)) { throw 'Mosquitto did not start on port 1885.' }
 if (-not $SkipBuild) {
     & $Maven --batch-mode --no-transfer-progress -f middleware/pom.xml -DskipTests package
     if ($LASTEXITCODE) { throw 'WAR build failed.' }
 }
-$war = (Resolve-Path .\middleware\api\target\smartcare.war).Path.Replace('\','/')
+$apiWar = (Resolve-Path .\middleware\api\target\api-1.0.war).Path.Replace('\','/')
+$iamWar = (Resolve-Path .\middleware\iam\target\iam-1.0.war).Path.Replace('\','/')
 $base = (New-Item -ItemType Directory -Force .\target\wildfly-connected).FullName
 $conf = (New-Item -ItemType Directory -Force (Join-Path $base 'configuration')).FullName
 foreach ($file in 'standalone.xml','logging.properties','mgmt-users.properties','mgmt-groups.properties','application-users.properties','application-roles.properties') {
@@ -81,9 +88,14 @@ for ($attempt = 1; $attempt -le 30 -and -not (Test-LocalPort 9995); $attempt++) 
 }
 if (-not (Test-LocalPort 9995)) { throw 'WildFly did not start on port 9995. Read target\wildfly-connected\stdout.log.' }
 $cliFile = Join-Path $base 'deploy.cli'
-Set-Content -LiteralPath $cliFile -Encoding ASCII -Value ('deploy "' + $war + '" --force')
+# Two independent deployments with stable runtime names (context roots come from jboss-web.xml).
+Set-Content -LiteralPath $cliFile -Encoding ASCII -Value @(
+    ('deploy "' + $iamWar + '" --name=smartcare-iam.war --force'),
+    ('deploy "' + $apiWar + '" --name=smartcare-api.war --force')
+)
 & (Join-Path $WildFlyHome 'bin\jboss-cli.bat') --connect --controller=127.0.0.1:9995 --file=$cliFile
-if ($LASTEXITCODE) { throw 'WildFly could not deploy smartcare.war.' }
+if ($LASTEXITCODE) { throw 'WildFly could not deploy iam-1.0.war and api-1.0.war.' }
+Wait-Status 'http://127.0.0.1:8085/iam/api/health/ready' { param($reply) $reply.status -eq 'ok' }
 $api = 'http://127.0.0.1:8085/smartcare/api'
 Wait-Status "$api/health/database" { param($reply) $reply.status -eq 'ok' }
 Wait-Status "$api/health/ingestion" { param($reply) $reply.connected -eq $true }
