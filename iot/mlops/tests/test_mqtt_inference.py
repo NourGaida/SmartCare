@@ -174,3 +174,28 @@ def test_v1_invalid_sample_resets_the_window(monkeypatch):
 
 def test_default_input_is_the_persisted_topic():
     assert mqtt_inference.TOPIC == "smartcare/v1/persisted/+"
+
+
+def test_reassignment_within_a_boot_isolates_windows_by_assignment(monkeypatch):
+    # Two patients share one device/boot (a reassignment mid-boot). The API tags each
+    # persisted measurement with a trusted assignmentId; a sample from the new assignment
+    # must never complete the previous patient's window (§14 patient isolation).
+    calls = []
+    monkeypatch.setattr(mqtt_inference.requests, "post",
+                        lambda url, *, json, timeout: calls.append(json) or Mock(
+                            raise_for_status=lambda: None,
+                            json=lambda: {"anomalyScore": 0.1, "flagged": False, "mode": "shadow"}))
+    topic = f"smartcare/v1/persisted/{DEVICE}"
+    # Patient A fills four of five slots in boot-a.
+    for index in range(mqtt_inference.WINDOW_SIZE - 1):
+        mqtt_inference.on_message(None, None, message(v1_persisted(index, assignmentId="a1_AAA"), topic))
+    # The device is reassigned to patient B mid-boot; B's sample must not complete A's window.
+    mqtt_inference.on_message(None, None, message(v1_persisted(4, assignmentId="a1_BBB"), topic))
+    assert calls == []
+    # A's own fifth sample completes only A's window, with A's data exclusively.
+    mqtt_inference.on_message(None, None, message(v1_persisted(4, assignmentId="a1_AAA"), topic))
+    assert len(calls) == 1
+    assert [m["heartRate"] for m in calls[0]["measurements"]] == [125.0] * mqtt_inference.WINDOW_SIZE
+    # The two patients are tracked in separate windows keyed by boot + assignment.
+    assert (DEVICE, "boot:boot-a|asg:a1_AAA") in mqtt_inference.buffers
+    assert (DEVICE, "boot:boot-a|asg:a1_BBB") in mqtt_inference.buffers
