@@ -8,6 +8,9 @@ import { scenarioResult } from '../../shared/scenario-view.mjs';
 
 const password = process.env.SMARTCARE_SEED_PASSWORD;
 const base = new URL(process.env.SMARTCARE_CARE_URL || 'http://localhost:8085/smartcare/');
+// Identity routes live in the IAM WAR on the same origin.
+const iam = new URL(process.env.SMARTCARE_IAM_URL || new URL('/iam/api/', base));
+const target = path => /^(auth\/|session$)/.test(path) ? new URL(path, iam) : new URL('api/' + path, base);
 
 function client() {
   let cookie = '';
@@ -19,7 +22,7 @@ function client() {
       headers.set('Content-Type', 'application/json');
       if (csrf) headers.set('X-CSRF-Token', csrf);
     }
-    const response = await fetch(new URL('api/' + path, base), {
+    const response = await fetch(target(path), {
       method: body === undefined ? 'GET' : 'POST', headers, cache: 'no-store',
       redirect: 'error', signal: AbortSignal.timeout(12000),
       body: body === undefined ? undefined : JSON.stringify(body)
