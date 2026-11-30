@@ -263,8 +263,11 @@ public class MqttReceiver {
     private void notifyDetector(IngestionResult result, MqttMessage message) {
         if (detectorEvents == null) return;
         try {
-            // The detector only receives measurements after a successful MongoDB write.
-            client.publish(DetectionEventHandler.PERSISTED_PREFIX + result.deviceId(), message.getPayload(), 1, false);
+            // The detector only receives measurements after a successful MongoDB write, enriched
+            // with the trusted assignment identity so downstream windows cannot mix patients.
+            byte[] payload = PersistedMessage.withAssignmentId(
+                    message.getPayload(), handler.assignmentId(result));
+            client.publish(DetectionEventHandler.PERSISTED_PREFIX + result.deviceId(), payload, 1, false);
         } catch (MqttException e) {
             LOG.warning("Could not notify the detector about a persisted measurement: " + e.getReasonCode());
         }

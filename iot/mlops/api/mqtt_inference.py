@@ -55,9 +55,16 @@ def normalise(data):
     if not isinstance(data, dict):
         raise TypeError("Expected a JSON object")
     if data.get("schemaVersion") == 1 and "acquiredAtUtc" in data:
+        # Window identity is device + boot + assignment (§14). The API adds a trusted opaque
+        # assignmentId after resolving ownership from the database; a reassignment changes it
+        # mid-boot, so samples from two patients can never land in the same window.
+        owner = "boot:" + str(data["bootId"])
+        assignment = data.get("assignmentId")
+        if assignment:
+            owner += "|asg:" + str(assignment)
         return {
             "deviceId": data["deviceId"],
-            "windowOwner": "boot:" + str(data["bootId"]),
+            "windowOwner": owner,
             "timestamp": data["acquiredAtUtc"],
             "valid": data.get("quality") == "good",
             "heartRate": data.get("heartRate"),
