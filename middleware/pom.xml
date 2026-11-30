@@ -7,9 +7,16 @@
 
     <groupId>com.smartcare</groupId>
     <artifactId>smartcare-parent</artifactId>
-    <version>1.0.0</version>
+    <version>1.0</version>
     <packaging>pom</packaging>
     <name>SmartCare middleware</name>
+
+    <!-- Release artifacts:
+           core/target/core-1.0.jar  passive shared library (embedded in both WARs)
+           iam/target/iam-1.0.war    identity, authentication and session authority (/iam)
+           api/target/api-1.0.war    care API, MQTT ingestion and both PWAs (/smartcare)
+         Context roots are fixed in each WAR's jboss-web.xml, so URLs do not depend
+         on the archive filename or on the WildFly deployment runtime name. -->
 
     <modules>
         <module>core</module>
@@ -20,11 +27,14 @@
     <properties>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- Fixed archive timestamps so the same commit produces byte-identical archives. -->
+        <project.build.outputTimestamp>2026-11-30T00:00:00Z</project.build.outputTimestamp>
         <jakartaee.version>11.0.0</jakartaee.version>
         <mongodb-driver.version>5.5.1</mongodb-driver.version>
         <paho.version>1.2.5</paho.version>
         <parsson.version>1.1.7</parsson.version>
         <junit.version>5.11.4</junit.version>
+        <resteasy.version>7.0.5.Final</resteasy.version>
     </properties>
 
     <dependencyManagement>
@@ -64,13 +74,7 @@
 
             <dependency>
                 <groupId>com.smartcare</groupId>
-                <artifactId>smartcare-core</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-
-            <dependency>
-                <groupId>com.smartcare</groupId>
-                <artifactId>smartcare-iam</artifactId>
+                <artifactId>core</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>
@@ -79,6 +83,36 @@
     <build>
         <pluginManagement>
             <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-clean-plugin</artifactId>
+                    <version>3.4.0</version>
+                </plugin>
+
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.3.1</version>
+                </plugin>
+
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
+                </plugin>
+
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-install-plugin</artifactId>
+                    <version>3.1.2</version>
+                </plugin>
+
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-deploy-plugin</artifactId>
+                    <version>3.1.2</version>
+                </plugin>
+
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-compiler-plugin</artifactId>

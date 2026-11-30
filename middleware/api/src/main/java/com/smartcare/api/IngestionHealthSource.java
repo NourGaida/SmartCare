@@ -1,8 +1,8 @@
 package com.smartcare.api;
 
-import com.smartcare.ingestion.IngestionCounters;
-import com.smartcare.persistence.MongoProvider;
-import com.smartcare.persistence.SchemaInitializer;
+import com.smartcare.api.ingestion.IngestionCounters;
+import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.api.persistence.SchemaInitializer;
 import jakarta.inject.Inject;
 import jakarta.json.Json;
 import jakarta.json.JsonObjectBuilder;
@@ -90,6 +90,7 @@ public class IngestionHealthSource {
                 .add("storeFailed", snapshot.storeFailed())
                 .add("unowned", snapshot.unowned())
                 .add("ownershipConflict", snapshot.ownershipConflict())
+                .add("outOfOrder", snapshot.outOfOrder())
                 .add("rejectedByReason", reasons.build());
         if (snapshot.lastRejectionReason() == null) {
             body.addNull("lastRejectionReason");

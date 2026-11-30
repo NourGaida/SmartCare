@@ -1,13 +1,14 @@
 package com.smartcare.api;
 
 import com.mongodb.MongoException;
-import com.smartcare.api.auth.SecurityFilter;
-import com.smartcare.iam.session.Session;
-import com.smartcare.persistence.AlertRepository;
-import com.smartcare.persistence.CareRepository;
-import com.smartcare.persistence.Measurement;
-import com.smartcare.persistence.MeasurementRepository;
-import com.smartcare.persistence.SchemaNotReadyException;
+import com.smartcare.api.security.SecurityFilter;
+import com.smartcare.core.security.AuthenticatedIdentity;
+import com.smartcare.core.security.Roles;
+import com.smartcare.api.persistence.AlertRepository;
+import com.smartcare.api.persistence.CareRepository;
+import com.smartcare.api.persistence.Measurement;
+import com.smartcare.api.persistence.MeasurementRepository;
+import com.smartcare.core.persistence.SchemaNotReadyException;
 import jakarta.inject.Inject;
 import jakarta.json.Json;
 import jakarta.json.JsonArrayBuilder;
@@ -50,7 +51,7 @@ public class CareResource {
     @GET
     @Path("patients")
     public Response patients(@Context HttpServletRequest request) {
-        return authorized(request, "PROFESSIONAL", session -> {
+        return authorized(request, Roles.PROFESSIONAL, session -> {
             var patients = Json.createArrayBuilder();
             care.assignedPatients(session.userId()).forEach(patient -> patients.add(patientSummary(patient)));
             return ok(Json.createObjectBuilder().add("patients", patients));
@@ -73,13 +74,13 @@ public class CareResource {
     @GET
     @Path("me/alerts")
     public Response myAlerts(@Context HttpServletRequest request) {
-        return authorized(request, "PATIENT", session -> alertList(session.userId(), false));
+        return authorized(request, Roles.PATIENT, session -> alertList(session.userId(), false));
     }
 
     @GET
     @Path("me/latest-simulation")
     public Response myLatestSimulation(@Context HttpServletRequest request) {
-        return authorized(request, "PATIENT", session -> latestSimulation(session.userId(), null));
+        return authorized(request, Roles.PATIENT, session -> latestSimulation(session.userId(), null));
     }
 
     @GET
@@ -92,7 +93,7 @@ public class CareResource {
     @GET
     @Path("me/devices")
     public Response myDevices(@Context HttpServletRequest request) {
-        return authorized(request, "PATIENT", session ->
+        return authorized(request, Roles.PATIENT, session ->
                 ok(Json.createObjectBuilder().add("devices", devices(session.userId(), false))));
     }
 
@@ -215,8 +216,8 @@ public class CareResource {
         return rows;
     }
 
-    private Response assigned(HttpServletRequest request, String patientId, Function<Session, Response> operation) {
-        return authorized(request, "PROFESSIONAL", session -> {
+    private Response assigned(HttpServletRequest request, String patientId, Function<AuthenticatedIdentity, Response> operation) {
+        return authorized(request, Roles.PROFESSIONAL, session -> {
             if (!care.isAssigned(session.userId(), patientId) || care.findPatient(patientId).isEmpty()) {
                 return error(403, "forbidden", "This patient is outside your assigned workspace.");
             }
@@ -224,12 +225,12 @@ public class CareResource {
         });
     }
 
-    private static Response authorized(HttpServletRequest request, String role, Function<Session, Response> operation) {
-        if (!(request.getAttribute(SecurityFilter.SESSION_ATTR) instanceof Session session)
+    private static Response authorized(HttpServletRequest request, String role, Function<AuthenticatedIdentity, Response> operation) {
+        if (!(request.getAttribute(SecurityFilter.IDENTITY_ATTR) instanceof AuthenticatedIdentity session)
                 || session.userId() == null || session.userId().isBlank()) {
             return error(401, "unauthorized", "Not authenticated.");
         }
-        if (!role.equals(session.role())) return error(403, "forbidden", "Access denied.");
+        if (!session.hasRole(role)) return error(403, "forbidden", "Access denied.");
         try {
             return operation.apply(session);
         } catch (MongoException | SchemaNotReadyException e) {

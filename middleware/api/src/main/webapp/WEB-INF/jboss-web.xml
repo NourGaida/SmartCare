@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fixed context root: api-1.0.war keeps serving /smartcare/api and
+     /smartcare/frontends whatever the archive or runtime name. -->
+<jboss-web>
+    <context-root>/smartcare</context-root>
+</jboss-web>

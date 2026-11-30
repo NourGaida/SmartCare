@@ -1,6 +1,6 @@
 package com.smartcare.iam.session;
 
-import com.smartcare.persistence.SessionRepository;
+import com.smartcare.iam.persistence.SessionRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.bson.Document;
@@ -32,8 +32,8 @@ public class SessionService {
         Instant now = Instant.now();
         Instant expiresAt = earliest(now.plus(Duration.ofMinutes(settings.idleMinutes())),
                 now.plus(Duration.ofHours(settings.absoluteHours())));
-        String sessionId = TokenGenerator.randomToken(16);
-        String csrf = TokenGenerator.randomToken(16);
+        String sessionId = TokenGenerator.randomToken(32);
+        String csrf = TokenGenerator.randomToken(32);
         repository.save(sessionId, userId, role, csrf, now, now, expiresAt);
         return new Session(sessionId, userId, role, csrf, now, now, expiresAt);
     }
@@ -53,13 +53,16 @@ public class SessionService {
         }
         Instant newExpiry = earliest(now.plus(Duration.ofMinutes(settings.idleMinutes())), absoluteEnd);
         repository.touch(sessionId, now, newExpiry);
-        return Optional.of(new Session(d.getString("sessionId"), d.getString("userId"), d.getString("role"),
+        return Optional.of(new Session(sessionId, d.getString("userId"), d.getString("role"),
                 d.getString("csrfToken"), createdAt, now, newExpiry));
     }
 
     public void delete(String sessionId) { repository.deleteById(sessionId); }
     public void deleteByUserId(String userId) { repository.deleteByUserId(userId); }
     public SessionSettings settings() { return settings; }
+
+    /** Upper bound for the browser cookie; the server still enforces the idle window. */
+    public long cookieMaxAgeSeconds() { return Duration.ofHours(settings.absoluteHours()).toSeconds(); }
 
     private static Instant toInstant(Object v) {
         if (v instanceof Date dt) return dt.toInstant();

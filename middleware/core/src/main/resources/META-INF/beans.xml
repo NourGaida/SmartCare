@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Core is embedded in each WAR's WEB-INF/lib. The only bean it contributes is the
+     lazily created MongoProvider; each WAR therefore gets its own MongoDB client and
+     no CDI state is shared across deployments. -->
 <beans xmlns="https://jakarta.ee/xml/ns/jakartaee"
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:schemaLocation="
