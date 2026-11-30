@@ -2,7 +2,16 @@
 
 Status legend: **IMPLEMENTED** means the route exists in the Java source under `middleware/**/src`. **PLANNED** means the route is a candidate only; it is not evidence of an endpoint. `docs/frontend/api-proposal.md` is used only as a source of candidate paths, never as evidence that a route exists.
 
-Base path: JAX-RS is mounted at `/api` (`SmartCareApplication.java:6`). The WAR adds the `/smartcare` context root, so the internal WildFly URL is `/smartcare/api/...`; the HTTPS reverse proxy exposes the same resources as `/api/...`.
+> **Two-WAR layout (30 November 2026).** Care resources are served by `api-1.0.war`
+> (context root `/smartcare`, JAX-RS `/api` → `/smartcare/api/...`). Identity resources
+> (`auth/*`, `session`) moved to `iam-1.0.war` (context root `/iam`, JAX-RS `/api` →
+> `/iam/api/...`). Both are on the same HTTPS origin, so the `SMARTCARE_SESSION` cookie
+> (`Path=/`) reaches both. The API WAR validates that cookie by calling IAM's private
+> `POST /iam/api/internal/sessions/introspect` over loopback with the shared
+> `X-SmartCare-Service-Token`; that path returns 404 to every non-local client. Below,
+> `/api/auth/...` and `/api/session` therefore mean `/iam/api/auth/...` and `/iam/api/session`.
+
+Base path: JAX-RS is mounted at `/api` (`SmartCareApplication.java:6`). The WAR adds the `/smartcare` context root, so the internal WildFly URL is `/smartcare/api/...`; the local Nginx profile exposes the same resources as `/api/...` and IAM as `/iam/api/...`.
 
 Status was derived from these real sources:
 
@@ -11,9 +20,10 @@ Status was derived from these real sources:
 - `middleware/api/src/main/java/com/smartcare/api/DatabaseHealthSource.java`
 - `middleware/api/src/main/java/com/smartcare/api/IngestionHealthSource.java`
 - `middleware/api/src/main/java/com/smartcare/api/PatientMeasurementsResource.java`
-- `middleware/api/src/main/java/com/smartcare/api/auth/AuthResource.java`
-- `middleware/api/src/main/java/com/smartcare/api/auth/SessionResource.java`
-- `middleware/api/src/main/java/com/smartcare/api/auth/SecurityFilter.java`
+- `middleware/iam/src/main/java/com/smartcare/iam/web/AuthResource.java`
+- `middleware/iam/src/main/java/com/smartcare/iam/web/SessionResource.java`
+- `middleware/iam/src/main/java/com/smartcare/iam/web/IntrospectionResource.java`
+- `middleware/api/src/main/java/com/smartcare/api/security/SecurityFilter.java`
 
 ## Authentication and common errors
 
@@ -43,9 +53,9 @@ A 404 is not an authorization decision. For planned patient-scoped resources, th
 | IMPLEMENTED | GET | `/api/health` | Public: patient, professional, admin or anonymous |
 | IMPLEMENTED | GET | `/api/health/database` | Public |
 | IMPLEMENTED | GET | `/api/health/ingestion` | Public |
-| IMPLEMENTED | POST | `/api/auth/login` | Public |
-| IMPLEMENTED | POST | `/api/auth/logout` | Any authenticated role: patient, professional, admin |
-| IMPLEMENTED | GET | `/api/session` | Any authenticated role: patient, professional, admin |
+| IMPLEMENTED | POST | `/iam/api/auth/login` | Public |
+| IMPLEMENTED | POST | `/iam/api/auth/logout` (session cookie + CSRF header) | Any authenticated role: patient, professional, admin |
+| IMPLEMENTED | GET | `/iam/api/session` | Any authenticated role: patient, professional, admin |
 | IMPLEMENTED (pagination PLANNED) | GET | `/api/me/measurements` | Patient only |
 | PLANNED | GET | `/api/me/device` | Patient only |
 | PLANNED | GET | `/api/me/measurements/export` | Patient only |
@@ -130,7 +140,7 @@ A 404 is not an authorization decision. For planned patient-scoped resources, th
 - Errors: 401/403 not applicable. 404 has no JSON body in the current code; PLANNED 404 body is `{"error":"not_found","message":"Resource not found"}`.
 - Source: `IngestionHealthSource.java:16-104`.
 
-### POST `/api/auth/login` — IMPLEMENTED
+### POST `/iam/api/auth/login` — IMPLEMENTED
 
 - Caller: public.
 - Request JSON:
@@ -163,7 +173,7 @@ A 404 is not an authorization decision. For planned patient-scoped resources, th
 - 403 not applicable (public route; CSRF token is not required for login). 404 has no JSON body in the current code; PLANNED 404 body is `{"error":"not_found","message":"Resource not found"}`.
 - Source: `AuthResource.java:17-47`, `AuthService.java:33-57`.
 
-### POST `/api/auth/logout` — IMPLEMENTED
+### POST `/iam/api/auth/logout` — IMPLEMENTED
 
 - Caller: any authenticated role (patient, professional, admin). No role-specific restriction exists.
 - Request: no JSON body. Requires `Cookie: SMARTCARE_SESSION=...` and `X-CSRF-Token: <session csrfToken>`.
@@ -181,7 +191,7 @@ A 404 is not an authorization decision. For planned patient-scoped resources, th
 - 404 has no JSON body in the current code; PLANNED 404 body is `{"error":"not_found","message":"Resource not found"}`.
 - Source: `AuthResource.java:49-66`, `SecurityFilter.java:41-54`.
 
-### GET `/api/session` — IMPLEMENTED
+### GET `/iam/api/session` — IMPLEMENTED
 
 - Caller: any authenticated role (patient, professional, admin). No role-specific restriction exists.
 - Request: no JSON body; requires the session cookie.

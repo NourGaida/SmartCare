@@ -8,23 +8,21 @@
     <parent>
         <groupId>com.smartcare</groupId>
         <artifactId>smartcare-parent</artifactId>
-        <version>1.0.0</version>
+        <version>1.0</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>smartcare-api</artifactId>
+    <!-- Produces api-1.0.war, deployed at /smartcare: care REST API (/smartcare/api),
+         direct MQTT ingestion (replaces the Node-RED gateway) and both PWAs
+         (/smartcare/frontends/...). Identity is verified by the IAM WAR over HTTP. -->
+    <artifactId>api</artifactId>
     <packaging>war</packaging>
     <name>SmartCare API</name>
 
     <dependencies>
         <dependency>
             <groupId>com.smartcare</groupId>
-            <artifactId>smartcare-core</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>com.smartcare</groupId>
-            <artifactId>smartcare-iam</artifactId>
+            <artifactId>core</artifactId>
         </dependency>
 
         <dependency>
@@ -35,6 +33,11 @@
         <dependency>
             <groupId>org.mongodb</groupId>
             <artifactId>mongodb-driver-sync</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.eclipse.paho</groupId>
+            <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
         </dependency>
 
         <dependency>
@@ -51,13 +54,12 @@
         <dependency>
             <groupId>org.jboss.resteasy</groupId>
             <artifactId>resteasy-core</artifactId>
-            <version>7.0.5.Final</version>
+            <version>${resteasy.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
 
     <build>
-        <finalName>smartcare</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

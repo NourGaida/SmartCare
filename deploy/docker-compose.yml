@@ -1,0 +1,157 @@
+# SmartCare production stack for one Ubuntu host (target: Ubuntu 26.04 LTS on Lightsail).
+#   - WildFly is the only public service: 80 (ACME + redirect) and 443 (HTTPS, HSTS).
+#   - No Caddy, no Nginx, no Node-RED. MQTT validation runs inside api-1.0.war.
+#   - MongoDB and Mosquitto stay on the private compose network.
+#
+# Usage (from the repository root on the server):
+#   docker compose --env-file deploy/versions.env --env-file /srv/smartcare/smartcare.env \
+#     -f deploy/docker-compose.yml up -d --build
+# Release WARs are installed by deploy/scripts/deploy-release.sh, not baked into the image.
+name: smartcare
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  wildfly:
+    <<: *restart
+    build:
+      context: ..
+      dockerfile: deploy/wildfly/Dockerfile
+      args:
+        WILDFLY_IMAGE: ${WILDFLY_IMAGE:?set in deploy/versions.env}
+    image: smartcare/wildfly-native:${WILDFLY_IMAGE_TAG:-42.0.0.Final-jdk25}
+    container_name: smartcare-wildfly
+    ports:
+      - "80:8080"
+      - "443:8443"
+    environment:
+      SMARTCARE_PUBLIC_HOST: ${SMARTCARE_PUBLIC_HOST:?}
+      SMARTCARE_KEYSTORE_PASSWORD: ${SMARTCARE_KEYSTORE_PASSWORD:?}
+      SMARTCARE_SERVICE_TOKEN: ${SMARTCARE_SERVICE_TOKEN:?}
+      SMARTCARE_HSTS: ${SMARTCARE_HSTS:-max-age=300}
+      SMARTCARE_SESSION_SECURE: "true"
+      MONGODB_URI: mongodb://smartcare-app:${MONGO_APP_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
+      MONGODB_DATABASE: smartcare
+      MQTT_BROKER_URL: tcp://smartcare-mosquitto:1883
+      MQTT_CLIENT_ID: smartcare-api
+      MQTT_USERNAME: smartcare-api
+      MQTT_PASSWORD: ${MQTT_API_PASSWORD:?}
+      MQTT_TOPIC: smartcare/v1/raw/#
+      JAVA_OPTS: -Xms256m -Xmx768m -Djava.net.preferIPv4Stack=true
+    volumes:
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments:/opt/jboss/wildfly/standalone/deployments
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/tls:/opt/smartcare/tls
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/acme:/opt/smartcare/acme:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /smartcare/api/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 90s
+    networks: [backend]
+    mem_limit: 1g
+
+  mongodb:
+    <<: *restart
+    image: ${MONGO_IMAGE:?set in deploy/versions.env}
+    container_name: smartcare-mongodb
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?}
+      MONGO_INITDB_DATABASE: smartcare
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?}
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+      - ./mongo:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ ping: 1 }).ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [backend]
+    mem_limit: 768m
+
+  mosquitto:
+    <<: *restart
+    image: ${MOSQUITTO_IMAGE:?set in deploy/versions.env}
+    container_name: smartcare-mosquitto
+    ports:
+      # Devices publish here. Keep 127.0.0.1 unless physical devices must connect; then
+      # expose it only through a TLS listener and a firewall allow-list.
+      - "${MQTT_BIND_ADDRESS:-127.0.0.1}:1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/acl:/mosquitto/config/acl:ro
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/mosquitto/passwd:/mosquitto/config/passwd:ro
+      - mqtt-data:/mosquitto/data
+    networks: [backend]
+    mem_limit: 128m
+
+  detector:
+    <<: *restart
+    build:
+      context: ..
+      dockerfile: deploy/detector/Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:?set in deploy/versions.env}
+    image: smartcare/workers:local
+    container_name: smartcare-detector
+    environment:
+      MQTT_HOST: smartcare-mosquitto
+      MQTT_PORT: "1883"
+      MQTT_USERNAME: smartcare-detector
+      MQTT_PASSWORD: ${MQTT_DETECTOR_PASSWORD:?}
+      SMARTCARE_DETECTION_INPUT: smartcare/v1/persisted
+    depends_on: [mosquitto]
+    networks: [backend]
+    mem_limit: 128m
+
+  # Experimental ML shadow scoring: enable with --profile ml. Read-only on MQTT and
+  # without any path to clinical alerts (see deploy/mosquitto/acl).
+  ml-api:
+    <<: *restart
+    profiles: ["ml"]
+    build:
+      context: ..
+      dockerfile: deploy/detector/Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:?}
+        WITH_ML: "true"
+    image: smartcare/workers-ml:local
+    container_name: smartcare-ml-api
+    working_dir: /app
+    command: ["python", "-m", "uvicorn", "iot.mlops.api.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    networks: [backend]
+    mem_limit: 512m
+
+  ml-consumer:
+    <<: *restart
+    profiles: ["ml"]
+    image: smartcare/workers-ml:local
+    container_name: smartcare-ml-consumer
+    working_dir: /app
+    command: ["python", "-u", "-m", "iot.mlops.api.mqtt_inference"]
+    environment:
+      MQTT_HOST: smartcare-mosquitto
+      MQTT_USERNAME: smartcare-ml
+      MQTT_PASSWORD: ${MQTT_ML_PASSWORD:?}
+      SMARTCARE_ML_API_URL: http://smartcare-ml-api:8001/predict
+    depends_on: [mosquitto, ml-api]
+    networks: [backend]
+    mem_limit: 256m
+
+volumes:
+  mongo-data:
+  mongo-config:
+  mqtt-data:
+
+networks:
+  backend:
+    name: smartcare-backend

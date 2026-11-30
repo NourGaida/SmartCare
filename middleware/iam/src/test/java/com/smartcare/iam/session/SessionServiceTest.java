@@ -2,7 +2,7 @@ package com.smartcare.iam.session;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoDatabase;
-import com.smartcare.persistence.SessionRepository;
+import com.smartcare.iam.persistence.SessionRepository;
 import org.bson.Document;
 import org.junit.jupiter.api.*;
 

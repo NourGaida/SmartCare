@@ -32,7 +32,7 @@ class Clock:
 class MqttTransport:
     """QoS 1 publications acknowledged by the broker within a bounded wait."""
 
-    def __init__(self, host="localhost", port=1883):
+    def __init__(self, host="localhost", port=1883, username=None, password=None):
         self.host = host
         self.port = port
         self._connected = threading.Event()
@@ -44,6 +44,9 @@ class MqttTransport:
         )
         self._client.connect_timeout = MQTT_TIMEOUT
         self._client.on_connect = self._on_connect
+        if username:
+            # Authenticated broker (production Mosquitto has anonymous access disabled).
+            self._client.username_pw_set(username, password)
 
     def _on_connect(self, client, userdata, flags, reason_code, properties):
         self._reason_code = reason_code
@@ -191,6 +194,10 @@ def parse_args(argv=None):
     parser.add_argument("--device-id", default="sc-001")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--boot-id", type=uuid.UUID, help="UUID used to correlate this run with persisted measurements")
+    parser.add_argument("--username", default=os.getenv("MQTT_USERNAME"),
+                        help="MQTT username (default: $MQTT_USERNAME)")
+    parser.add_argument("--password", default=os.getenv("MQTT_PASSWORD"),
+                        help="MQTT password (default: $MQTT_PASSWORD)")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
@@ -202,7 +209,8 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     try:
-        Simulator(MqttTransport(args.host, args.port),
+        credentials = (args.username, args.password) if args.username else ()
+        Simulator(MqttTransport(args.host, args.port, *credentials),
                   device_id=args.device_id, seed=args.seed,
                   boot_id=str(args.boot_id) if args.boot_id else None).run(args.scenario)
     except KeyboardInterrupt:

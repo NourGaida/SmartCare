@@ -30,7 +30,7 @@ test('DEPLOYED patient login -> session -> real MongoDB history -> logout', {
     statuses.push({ path: new URL(url).pathname, status: response.status });
     return response;
   }
-  const auth = createServerAuth(api, request);
+  const auth = createServerAuth(new URL('/iam/api/', root), request);
   let session;
   try {
     await t.test('WildFly serves the patient entry and modules from the current working tree', async () => {

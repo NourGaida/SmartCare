@@ -5,16 +5,16 @@ import com.mongodb.MongoClientSettings;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
-import com.smartcare.api.auth.SecurityFilter;
-import com.smartcare.iam.session.Session;
-import com.smartcare.ingestion.DetectionEventHandler;
-import com.smartcare.persistence.AlertRepository;
-import com.smartcare.persistence.CareRepository;
-import com.smartcare.persistence.Measurement;
-import com.smartcare.persistence.MeasurementRepository;
-import com.smartcare.persistence.MongoProvider;
-import com.smartcare.persistence.SchemaInitializer;
-import com.smartcare.persistence.SimulationRunRepository;
+import com.smartcare.api.security.SecurityFilter;
+import com.smartcare.core.security.AuthenticatedIdentity;
+import com.smartcare.api.ingestion.DetectionEventHandler;
+import com.smartcare.api.persistence.AlertRepository;
+import com.smartcare.api.persistence.CareRepository;
+import com.smartcare.api.persistence.Measurement;
+import com.smartcare.api.persistence.MeasurementRepository;
+import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.api.persistence.SchemaInitializer;
+import com.smartcare.api.persistence.SimulationRunRepository;
 import jakarta.json.Json;
 import jakarta.json.JsonObject;
 import jakarta.servlet.http.HttpServletRequest;
@@ -147,10 +147,10 @@ class ConnectedCareResourceTest {
     }
 
     private static HttpServletRequest session(String userId, String role) {
-        Session session = userId == null ? null : new Session("session", userId, role, "csrf", TIME, TIME, TIME.plusSeconds(60));
+        AuthenticatedIdentity session = userId == null ? null : new AuthenticatedIdentity(userId, role, "csrf", TIME.plusSeconds(60));
         return (HttpServletRequest) Proxy.newProxyInstance(HttpServletRequest.class.getClassLoader(),
                 new Class<?>[]{HttpServletRequest.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("getAttribute") && SecurityFilter.SESSION_ATTR.equals(args[0])) return session;
+                    if (method.getName().equals("getAttribute") && SecurityFilter.IDENTITY_ATTR.equals(args[0])) return session;
                     throw new UnsupportedOperationException(method.getName());
                 });
     }

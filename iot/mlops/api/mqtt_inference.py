@@ -1,15 +1,27 @@
+"""Experimental shadow-mode consumer: scores measurement windows and only logs them.
+
+It never publishes to the rule-event topic and has no path to clinical alerts.
+By default it reads the API's post-persistence notifications
+(smartcare/v1/persisted/<deviceId>, SmartCare message contract V1), so it only sees
+measurements that passed Java validation and were stored. The legacy prototype schema
+(deviceId/patientId/timestamp/valid/quality="GOOD") is still accepted for the tests and
+the offline demo.
+"""
 
 import json
+import os
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 
 import paho.mqtt.client as mqtt
 import requests
 
-BROKER = "127.0.0.1"
-PORT = 1883
-TOPIC = "smartcare/v1/devices/+/readings"
-API_URL = "http://127.0.0.1:8001/predict"
+BROKER = os.getenv("MQTT_HOST", "127.0.0.1")
+PORT = int(os.getenv("MQTT_PORT", "1883"))
+MQTT_USERNAME = os.getenv("MQTT_USERNAME") or None
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD") or None
+TOPIC = os.getenv("SMARTCARE_ML_INPUT_TOPIC", "smartcare/v1/persisted/+")
+API_URL = os.getenv("SMARTCARE_ML_API_URL", "http://127.0.0.1:8001/predict")
 
 WINDOW_SIZE = 5
 
@@ -27,24 +39,48 @@ def parse_timestamp(value):
 def on_connect(client, userdata, flags, reason_code, properties):
     if reason_code == 0:
         print("Connected to MQTT")
-        client.subscribe(TOPIC)
+        client.subscribe(TOPIC, qos=1)
         print("Subscribed to:", TOPIC)
     else:
         print("MQTT connection failed:", reason_code)
 
 
+def normalise(data):
+    """Map a V1 persisted measurement or a legacy reading to one internal shape.
+
+    Windows are keyed by (deviceId, bootId) for V1 messages: the raw contract carries no
+    patientId, and a reboot restarts the sequence, so samples must never be mixed across boots.
+    """
+    if not isinstance(data, dict):
+        raise TypeError("Expected a JSON object")
+    if data.get("schemaVersion") == 1 and "acquiredAtUtc" in data:
+        return {
+            "deviceId": data["deviceId"],
+            "windowOwner": "boot:" + str(data["bootId"]),
+            "timestamp": data["acquiredAtUtc"],
+            "valid": data.get("quality") == "good",
+            "heartRate": data.get("heartRate"),
+            "spo2": data.get("spo2"),
+        }
+    return {
+        "deviceId": data["deviceId"],
+        "windowOwner": data["patientId"],
+        "timestamp": data["timestamp"],
+        "valid": data.get("valid") is True and data.get("quality") == "GOOD",
+        "heartRate": data.get("heartRate"),
+        "spo2": data.get("spo2"),
+    }
+
+
 def on_message(client, userdata, msg):
     try:
-        data = json.loads(msg.payload.decode("utf-8"))
+        data = normalise(json.loads(msg.payload.decode("utf-8")))
 
         device_id = data["deviceId"]
-        patient_id = data["patientId"]
+        patient_id = data["windowOwner"]
         timestamp = parse_timestamp(data["timestamp"])
 
-        if (
-            data.get("valid") is not True
-            or data.get("quality") != "GOOD"
-        ):
+        if not data["valid"]:
             buffers.pop((device_id, patient_id), None)
             print("Invalid measurement ignored")
             return
@@ -113,6 +149,8 @@ def on_message(client, userdata, msg):
 client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 client.on_connect = on_connect
 client.on_message = on_message
+if MQTT_USERNAME:
+    client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
 
 client.connect(BROKER, PORT, 60)
 print("SmartCare MQTT inference consumer started...")
