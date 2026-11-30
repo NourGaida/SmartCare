@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mongo:
-        image: mongo:8
+        image: mongo:8.0.10
         ports:
           - 27017:27017
         options: >-
@@ -34,7 +34,7 @@ jobs:
           docker run -d --name smartcare-mosquitto \
             -p 1883:1883 \
             -v "${{ github.workspace }}/iot/broker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
-            eclipse-mosquitto:2
+            eclipse-mosquitto:2.0.21
           for attempt in $(seq 1 30); do
             if docker exec smartcare-mosquitto \
               mosquitto_pub -t smartcare/health/probe -m ok -q 1; then
@@ -45,7 +45,7 @@ jobs:
           docker logs smartcare-mosquitto
           exit 1
 
-      - name: Build and test
+      - name: Build and test core-1.0.jar, iam-1.0.war and api-1.0.war
         run: mvn --batch-mode --no-transfer-progress -f middleware/pom.xml verify
 
       - name: Fail when tests are skipped
@@ -56,6 +56,58 @@ jobs:
             echo "::error::$skipped test(s) were skipped; MongoDB integration tests must run in CI."
             exit 1
           fi
+
+      - name: Check the two independent WARs and the shared core JAR
+        run: |
+          set -euo pipefail
+          core=middleware/core/target/core-1.0.jar
+          api=middleware/api/target/api-1.0.war
+          iam=middleware/iam/target/iam-1.0.war
+          for f in "$core" "$api" "$iam"; do test -s "$f" || { echo "::error::missing $f"; exit 1; }; done
+          unzip -Z1 "$api" > api.list
+          unzip -Z1 "$iam" > iam.list
+          # Both WARs embed the same passive core library.
+          grep -qx 'WEB-INF/lib/core-1.0.jar' api.list
+          grep -qx 'WEB-INF/lib/core-1.0.jar' iam.list
+          # Context roots are pinned, independent of the file names.
+          unzip -p "$api" WEB-INF/jboss-web.xml | grep -q '<context-root>/smartcare</context-root>'
+          unzip -p "$iam" WEB-INF/jboss-web.xml | grep -q '<context-root>/iam</context-root>'
+          # API carries the PWAs and the MQTT client; IAM carries neither.
+          grep -qx 'frontends/frontoffice/index.html' api.list
+          grep -qx 'frontends/backoffice/index.html' api.list
+          grep -q 'WEB-INF/lib/org.eclipse.paho.client.mqttv3-' api.list
+          if grep -q '^frontends/' iam.list; then echo "::error::IAM WAR must not contain the PWAs"; exit 1; fi
+          if grep -q 'paho' iam.list; then echo "::error::IAM WAR must not contain the MQTT client"; exit 1; fi
+          # No implementation crosses the boundary: no IAM classes in API, no API classes in IAM.
+          if grep -q '^WEB-INF/classes/com/smartcare/iam/' api.list; then echo "::error::IAM classes found in api-1.0.war"; exit 1; fi
+          if grep -q '^WEB-INF/classes/com/smartcare/api/' iam.list; then echo "::error::API classes found in iam-1.0.war"; exit 1; fi
+          if grep -q 'WEB-INF/lib/iam-' api.list; then echo "::error::api-1.0.war embeds the IAM module"; exit 1; fi
+          # Core must stay passive: no startup observers.
+          if unzip -l "$core" | grep -q 'ingestion\|SchemaInitializer'; then echo "::error::core contains runtime startup code"; exit 1; fi
+
+      - name: Assemble the release bundle (built once, deployed as-is by CD)
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp middleware/core/target/core-1.0.jar middleware/api/target/api-1.0.war middleware/iam/target/iam-1.0.war release/
+          cat > release/release.json <<JSON
+          {
+            "commit": "${GITHUB_SHA}",
+            "ref": "${GITHUB_REF}",
+            "ciRunId": "${GITHUB_RUN_ID}",
+            "builtAt": "$(date -u +%FT%TZ)",
+            "artifacts": ["core-1.0.jar", "api-1.0.war", "iam-1.0.war"]
+          }
+          JSON
+          (cd release && sha256sum core-1.0.jar api-1.0.war iam-1.0.war release.json > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartcare-release-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
 
   frontend:
     name: Frontoffice and backoffice interfaces
@@ -110,3 +162,177 @@ jobs:
 
       - name: Test simulator scenarios
         run: python -m unittest iot.simulator.tests.test_simulator -v
+
+  deploy-config:
+    name: Native WildFly image and production stack definition
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint deployment scripts
+        run: |
+          for f in deploy/scripts/*.sh deploy/wildfly/entrypoint.sh; do bash -n "$f"; done
+          shellcheck --severity=error deploy/scripts/*.sh deploy/wildfly/entrypoint.sh
+
+      - name: Every pinned image tag exists (no "latest")
+        run: |
+          set -euo pipefail
+          if grep -rnE 'image: *[^ ]+:latest|:latest$' deploy iot/broker docker; then
+            echo "::error::floating latest tags are not allowed"; exit 1
+          fi
+          grep '_IMAGE=' deploy/versions.env | cut -d= -f2 | while read -r ref; do
+            echo "checking $ref"; docker manifest inspect "$ref" > /dev/null
+          done
+
+      - name: Validate the production Compose file
+        run: |
+          printf '%s\n' SMARTCARE_PUBLIC_HOST=ci.invalid SMARTCARE_KEYSTORE_PASSWORD=x SMARTCARE_SERVICE_TOKEN=x \
+            MONGO_ROOT_USERNAME=x MONGO_ROOT_PASSWORD=x MONGO_APP_PASSWORD=x \
+            MQTT_API_PASSWORD=x MQTT_DETECTOR_PASSWORD=x MQTT_ML_PASSWORD=x > ci.env
+          docker compose --env-file deploy/versions.env --env-file ci.env -f deploy/docker-compose.yml --profile ml config --quiet
+
+      - name: Build the WildFly image (applies smartcare-native.cli to the real server)
+        run: docker build -f deploy/wildfly/Dockerfile --build-arg WILDFLY_IMAGE="$(grep '^WILDFLY_IMAGE=' deploy/versions.env | cut -d= -f2)" -t smartcare/wildfly-native:ci .
+
+  release-smoke:
+    name: Release bundle on the native stack (HTTPS, IAM, MQTT, rollback)
+    needs: [java, deploy-config]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the release bundle built by this run
+        uses: actions/download-artifact@v4
+        with:
+          name: smartcare-release-${{ github.sha }}
+          path: release
+
+      - name: Prepare host directories and throwaway secrets
+        run: |
+          set -euo pipefail
+          data="$RUNNER_TEMP/srv"
+          mkdir -p "$data"/{deployments,releases,tls,acme/.well-known/acme-challenge,mosquitto}
+          chmod 0777 "$data/deployments" "$data/tls"
+          secret() { openssl rand -hex 24; }
+          device_password=$(secret)
+          {
+            echo "SMARTCARE_PUBLIC_HOST=localhost"
+            echo "SMARTCARE_DATA_DIR=$data"
+            echo "SMARTCARE_KEYSTORE_PASSWORD=$(secret)"
+            echo "SMARTCARE_SERVICE_TOKEN=$(secret)"
+            echo "SMARTCARE_HSTS=max-age=300"
+            echo "MONGO_ROOT_USERNAME=ci-root"
+            echo "MONGO_ROOT_PASSWORD=$(secret)"
+            echo "MONGO_APP_PASSWORD=$(secret)"
+            echo "MQTT_API_PASSWORD=$(secret)"
+            echo "MQTT_DETECTOR_PASSWORD=$(secret)"
+            echo "MQTT_ML_PASSWORD=$(secret)"
+          } > "$data/smartcare.env"
+          echo "SMARTCARE_DATA_DIR=$data" >> "$GITHUB_ENV"
+          echo "DEVICE_PASSWORD=$device_password" >> "$GITHUB_ENV"
+          echo "COMPOSE=docker compose --env-file deploy/versions.env --env-file $data/smartcare.env -f deploy/docker-compose.yml" >> "$GITHUB_ENV"
+
+      - name: Broker accounts (service accounts + one device)
+        run: sudo -E deploy/scripts/mqtt-passwords.sh "sc-ci-001:${DEVICE_PASSWORD}"
+
+      - name: Start WildFly, MongoDB, Mosquitto and the rule worker (no Caddy, no Node-RED)
+        run: $COMPOSE up -d --build wildfly mongodb mosquitto detector
+
+      - name: Deploy the bundle with the production script
+        run: |
+          set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          SMARTCARE_VERIFY_TLS=false EXPECTED_SHA="$GITHUB_SHA" deploy/scripts/deploy-release.sh release
+
+      - name: End-to-end patient flow through IAM, API and direct MQTT ingestion
+        run: |
+          set -euo pipefail
+          set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          base=https://localhost
+          jar=$(mktemp)
+          c() { curl -sS --insecure --noproxy '*' --max-time 15 --cookie "$jar" --cookie-jar "$jar" "$@"; }
+          json() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
+
+          echo "signup and login through /iam"
+          c -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{"name":"CI Patient","email":"ci-patient@example.test","password":"ci-password-123"}' \
+            "$base/iam/api/auth/signup" | grep -qx 201
+          c -f -H 'Content-Type: application/json' \
+            -d '{"email":"ci-patient@example.test","password":"ci-password-123"}' "$base/iam/api/auth/login" > login.json
+          grep -q 'SMARTCARE_SESSION' "$jar"
+          session=$(c -f "$base/iam/api/session")
+          user=$(echo "$session" | json '["userId"]'); csrf=$(echo "$session" | json '["csrfToken"]')
+          test "$(echo "$session" | json '["role"]')" = PATIENT
+
+          echo "API accepts the IAM session (cross-WAR introspection)"
+          test "$(c -f "$base/smartcare/api/me/measurements" | json '["measurements"].__len__()')" = 0
+          test "$(c -o /dev/null -w '%{http_code}' "$base/smartcare/api/patients")" = 403
+
+          echo "enroll a device for the patient"
+          docker exec smartcare-mongodb mongosh --quiet -u "$MONGO_ROOT_USERNAME" -p "$MONGO_ROOT_PASSWORD" \
+            --authenticationDatabase admin smartcare --eval "
+              db.devices.insertOne({deviceId:'sc-ci-001',status:'ENROLLED',enrolledAt:new Date()});
+              db.device_ownership.insertOne({deviceId:'sc-ci-001',patientId:'$user',validFrom:new Date(Date.now()-3600000),validTo:null});"
+
+          echo "device publishes to the raw topic; Java validates and stores it"
+          $COMPOSE run --rm --no-deps -w /app/iot/simulator detector \
+            python simulator.py --host smartcare-mosquitto --scenario normal \
+            --device-id sc-ci-001 --username sc-ci-001 --password "$DEVICE_PASSWORD"
+          for attempt in $(seq 1 30); do
+            rows=$(c -f "$base/smartcare/api/me/measurements" | json '["measurements"].__len__()')
+            [ "$rows" -gt 0 ] && break; sleep 2
+          done
+          echo "patient sees $rows measurement(s)"; [ "$rows" -gt 0 ]
+          c -f "$base/smartcare/api/health/ingestion" | tee ingestion.json
+          test "$(json '["connected"]' < ingestion.json)" = True
+          docker logs smartcare-detector 2>&1 | grep -q 'Subscribed to smartcare/v1/persisted/+'
+
+          echo "anonymous broker access is refused"
+          if docker exec smartcare-mosquitto mosquitto_pub -h 127.0.0.1 -t smartcare/v1/raw/sc-ci-001 -m x -q 1; then
+            echo "::error::anonymous MQTT publish was accepted"; exit 1
+          fi
+
+          echo "logout requires CSRF and revokes the session for both WARs"
+          test "$(c -o /dev/null -w '%{http_code}' -X POST "$base/iam/api/auth/logout")" = 403
+          test "$(c -o /dev/null -w '%{http_code}' -X POST -H "X-CSRF-Token: $csrf" "$base/iam/api/auth/logout")" = 204
+          test "$(c -o /dev/null -w '%{http_code}' "$base/smartcare/api/me/measurements")" = 401
+
+      - name: HTTPS, HSTS and redirect behaviour of the native listener
+        run: |
+          set -euo pipefail
+          h() { curl -sS --insecure --noproxy '*' -o /dev/null -D - "$@" | tr -d '\r'; }
+          h http://localhost/smartcare/frontends/frontoffice/ | tee http.txt
+          grep -qE '^HTTP/[0-9.]+ 30[1278]' http.txt
+          grep -qi '^location: https://localhost/smartcare/frontends/frontoffice/' http.txt
+          for path in / /smartcare/frontends/frontoffice/ /smartcare/api/patients /iam/api/session /missing; do
+            h "https://localhost$path" | grep -qi '^strict-transport-security: max-age=' || { echo "::error::no HSTS on $path"; exit 1; }
+          done
+          h https://localhost/ | grep -qi '^location: /smartcare/frontends/frontoffice/'
+          h -X POST https://localhost/iam/api/internal/sessions/introspect | grep -qE '^HTTP/[0-9.]+ 404'
+          echo | openssl s_client -connect localhost:443 -tls1_3 2>/dev/null | grep -q 'TLSv1.3'
+          if echo | openssl s_client -connect localhost:443 -tls1_1 2>/dev/null | grep -q 'Cipher is'; then
+            echo "::error::TLS 1.1 accepted"; exit 1
+          fi
+
+      - name: A broken release is rolled back as a pair
+        run: |
+          set -euo pipefail
+          set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          cp -r release broken
+          printf 'not a war' > broken/api-1.0.war
+          sed -i "s/$GITHUB_SHA/0000000000000000000000000000000000000000/" broken/release.json
+          (cd broken && sha256sum core-1.0.jar api-1.0.war iam-1.0.war release.json > SHA256SUMS)
+          if SMARTCARE_VERIFY_TLS=false deploy/scripts/deploy-release.sh broken; then
+            echo "::error::a broken release was accepted"; exit 1
+          fi
+          test "$(basename "$(readlink -f "$SMARTCARE_DATA_DIR/releases/current")")" = "$GITHUB_SHA"
+          curl -fsS --insecure --noproxy '*' https://localhost/smartcare/api/health | grep -q '"status":"ok"'
+          grep -q "rollback-from=0000000000000000000000000000000000000000 restored=$GITHUB_SHA" "$SMARTCARE_DATA_DIR/releases/history.log"
+
+      - name: Container logs
+        if: failure()
+        run: |
+          $COMPOSE ps || true
+          $COMPOSE logs --no-color --tail=300 || true
+          ls -la "$SMARTCARE_DATA_DIR/deployments" || true
+          cat "$SMARTCARE_DATA_DIR"/deployments/*.failed 2>/dev/null || true
