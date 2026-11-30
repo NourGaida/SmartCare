@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fixed context root: the archive can be named iam-1.0.war (or deployed under any
+     runtime name) without changing public URLs. -->
+<jboss-web>
+    <context-root>/iam</context-root>
+</jboss-web>

@@ -8,13 +8,16 @@
     <parent>
         <groupId>com.smartcare</groupId>
         <artifactId>smartcare-parent</artifactId>
-        <version>1.0.0</version>
+        <version>1.0</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>smartcare-core</artifactId>
+    <!-- Produces core-1.0.jar: a passive shared library embedded in both WARs
+         (WEB-INF/lib). It holds contracts and the MongoDB client provider only;
+         it starts no MQTT client, schema migration or other startup work. -->
+    <artifactId>core</artifactId>
     <packaging>jar</packaging>
-    <name>SmartCare core</name>
+    <name>SmartCare core library</name>
 
     <dependencies>
         <dependency>
@@ -25,11 +28,6 @@
         <dependency>
             <groupId>org.mongodb</groupId>
             <artifactId>mongodb-driver-sync</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>org.eclipse.paho</groupId>
-            <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
         </dependency>
 
         <dependency>

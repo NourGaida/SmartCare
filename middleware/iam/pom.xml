@@ -1,4 +1,4 @@
-﻿<project xmlns="http://maven.apache.org/POM/4.0.0"
+<project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
          https://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -8,18 +8,20 @@
     <parent>
         <groupId>com.smartcare</groupId>
         <artifactId>smartcare-parent</artifactId>
-        <version>1.0.0</version>
+        <version>1.0</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>smartcare-iam</artifactId>
-    <packaging>jar</packaging>
+    <!-- Produces iam-1.0.war, deployed at /iam. It depends on core only and never on the
+         API module: API reaches IAM through the private HTTP introspection endpoint. -->
+    <artifactId>iam</artifactId>
+    <packaging>war</packaging>
     <name>SmartCare IAM</name>
 
     <dependencies>
         <dependency>
             <groupId>com.smartcare</groupId>
-            <artifactId>smartcare-core</artifactId>
+            <artifactId>core</artifactId>
         </dependency>
         <dependency>
             <groupId>jakarta.platform</groupId>
@@ -30,8 +32,19 @@
             <artifactId>mongodb-driver-sync</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.eclipse.parsson</groupId>
+            <artifactId>parsson</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
+        </dependency>
+        <!-- Response builders in resource tests; WildFly provides RESTEasy in production. -->
+        <dependency>
+            <groupId>org.jboss.resteasy</groupId>
+            <artifactId>resteasy-core</artifactId>
+            <version>${resteasy.version}</version>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 </project>

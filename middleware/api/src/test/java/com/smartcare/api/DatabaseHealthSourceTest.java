@@ -1,7 +1,7 @@
 package com.smartcare.api;
 
-import com.smartcare.persistence.MongoProvider;
-import com.smartcare.persistence.SchemaInitializer;
+import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.api.persistence.SchemaInitializer;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.TimeUnit;

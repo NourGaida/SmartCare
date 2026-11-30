@@ -1,11 +1,12 @@
 package com.smartcare.api;
 
 import com.mongodb.MongoException;
-import com.smartcare.api.auth.SecurityFilter;
-import com.smartcare.iam.session.Session;
-import com.smartcare.persistence.Measurement;
-import com.smartcare.persistence.MeasurementRepository;
-import com.smartcare.persistence.SchemaNotReadyException;
+import com.smartcare.api.security.SecurityFilter;
+import com.smartcare.core.security.AuthenticatedIdentity;
+import com.smartcare.core.security.Roles;
+import com.smartcare.api.persistence.Measurement;
+import com.smartcare.api.persistence.MeasurementRepository;
+import com.smartcare.core.persistence.SchemaNotReadyException;
 import jakarta.inject.Inject;
 import jakarta.json.Json;
 import jakarta.json.JsonObject;
@@ -37,12 +38,12 @@ public class PatientMeasurementsResource {
         // (patientId, userId, etc.) must never determine the owner of a /me request.
         // JAX-RS request properties are shared with servlet attributes. Injecting
         // ContainerRequestContext in a resource is not supported by WildFly/RESTEasy.
-        Object authenticated = request.getAttribute(SecurityFilter.SESSION_ATTR);
-        if (!(authenticated instanceof Session session)
+        Object authenticated = request.getAttribute(SecurityFilter.IDENTITY_ATTR);
+        if (!(authenticated instanceof AuthenticatedIdentity session)
                 || session.userId() == null || session.userId().isBlank()) {
             return error(401, "unauthorized", "Not authenticated");
         }
-        if (!"PATIENT".equals(session.role())) {
+        if (!session.hasRole(Roles.PATIENT)) {
             return error(403, "forbidden", "Patient session required");
         }
         try {

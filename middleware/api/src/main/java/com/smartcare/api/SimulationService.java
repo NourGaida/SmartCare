@@ -1,8 +1,8 @@
 package com.smartcare.api;
 
-import com.smartcare.persistence.Measurement;
-import com.smartcare.persistence.MeasurementRepository;
-import com.smartcare.persistence.SimulationRunRepository;
+import com.smartcare.api.persistence.Measurement;
+import com.smartcare.api.persistence.MeasurementRepository;
+import com.smartcare.api.persistence.SimulationRunRepository;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;

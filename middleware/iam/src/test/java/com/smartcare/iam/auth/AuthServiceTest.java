@@ -4,9 +4,9 @@ import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoDatabase;
 import com.smartcare.iam.session.SessionService;
 import com.smartcare.iam.session.SessionSettings;
-import com.smartcare.persistence.LoginAttemptRepository;
-import com.smartcare.persistence.SessionRepository;
-import com.smartcare.persistence.UserRepository;
+import com.smartcare.iam.persistence.LoginAttemptRepository;
+import com.smartcare.iam.persistence.SessionRepository;
+import com.smartcare.iam.persistence.UserRepository;
 import org.bson.Document;
 import org.junit.jupiter.api.*;
 
