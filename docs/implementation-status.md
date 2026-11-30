@@ -16,8 +16,8 @@ Sections 4–21 constitute a large multi-phase program (MLflow lifecycle, datase
 | Phase (Section) | Status | Evidence / Notes |
 |---|---|---|
 | 1. Protect Git state & baseline (§2) | PASS | Migration content intact (`git diff backup/wildfly-migration-wip feature/wildfly-ci` empty; trees `dc0aec2…`). Remotes fetched. Integration branch `feat/production-mlops-integration` created. |
-| 2. Analyze & integrate branches (§2) | PARTIAL | `origin/feature/mlops-mqtt-inference` and `origin/feat/connected-care` already merged (0 commits ahead). `origin/feat/mlops-validation` (1 commit ahead of `3489a35`) holds net-new value: `requirements-test.txt`, `tests/test_mqtt_inference.py` (123-line base), `tests/test_inference.py`, `docs/iot/mlops-validation.md`, model-status frontend. Its edits to `mqtt_inference.py`/`main.py`/`ci.yml`/`server-portal.mjs` overlap migrated files → need manual reconciliation (not merged yet). |
-| 3. Fix confirmed blockers (§6, §8) | PARTIAL | §6 **DONE** (see below). §8 missing-file **DONE**; image build **NOT VERIFIED**. |
+| 2. Analyze & integrate branches (§2) | PARTIAL | `origin/feature/mlops-mqtt-inference` and `origin/feat/connected-care` already merged (0 commits ahead). `origin/feat/mlops-validation` net-new value **integrated by reconciliation** (not blind merge): `requirements-test.txt`, `tests/test_mqtt_inference.py` (base + V1), `tests/test_inference.py`, `main.py` `load_model` hardening, `mqtt_inference.py` import-safety/`REQUEST_TIMEOUT_SECONDS`. Still pending: `docs/iot/mlops-validation.md`, model-status frontend, and that branch's `ci.yml`/`server-portal.mjs` edits. |
+| 3. Fix confirmed blockers (§6, §8) | PARTIAL | §6 **DONE**. §8 missing-file **DONE**; image build **NOT VERIFIED**. |
 | 4–21. (architecture, HTTPS, MLOps, security, CI/CD, migration, monitoring) | NOT IMPLEMENTED | Scoped as subsequent phases; see "Next phases". |
 
 ## Resolved this session (with evidence)
@@ -33,9 +33,15 @@ Sections 4–21 constitute a large multi-phase program (MLflow lifecycle, datase
 - **Change:** added `iot/mlops/requirements-test.txt` (authoritative pins from `feat/mlops-validation`). Dockerfile greps out `pytest`/`httpx` for the runtime layer — runtime/test split is in place.
 - **Evidence:** file now present at the COPY path. Actual `docker build` of the detector image: **NOT VERIFIED** (heavy/network; to run in Docker phase).
 
+### §12/§13 (partial) — MQTT inference consumer hardening + safe model loading
+- **§13 import-safe entrypoint:** `iot/mlops/api/mqtt_inference.py` module-level `connect()`/`loop_forever()` wrapped in `main()` + `if __name__ == "__main__"`. Verified: `from iot.mlops.api import mqtt_inference` returns instantly, opens no broker connection. Added `REQUEST_TIMEOUT_SECONDS`. Migrated V1 `normalise()`/env/auth retained.
+- **§12 safe artifact loading:** adopted `main.load_model()` (rejects a scikit-learn version-mismatched or truncated/corrupt artifact).
+- **Tests integrated** (base + migration's V1 persisted): `iot/mlops/tests/test_mqtt_inference.py`, `iot/mlops/tests/test_inference.py`.
+- **Evidence:** `pip install -r iot/mlops/requirements-test.txt` (fastapi 0.165.0, scikit-learn 1.9.1, numpy 2.5.5, pandas 3.1.1, pydantic 2.14.4); `python -m pytest iot/mlops/tests iot/detection/tests iot/simulator/tests` → **99 passed, 1 skipped (opt-in CPU timing), 23 subtests**. Status: the two §12/§13 items **PASS**; the remaining §13 items (bounded queues, non-blocking callbacks, retries/backpressure, reconnection, dedup/idempotency, buffer expiry) are **NOT IMPLEMENTED**.
+
 ## Next phases (not yet done — honest)
-- Reconcile `feat/mlops-validation` net-new tests onto the migrated code (`test_mqtt_inference.py` base vs. migrated `mqtt_inference.py`; `test_inference.py`; `requirements-test.txt` already taken).
-- §5/§13/§14 MQTT contracts, patient-isolation window identity (device+boot+assignment), prediction persistence pipeline.
+- Remaining §13 consumer hardening (non-blocking workers, bounded queues, retries/backpressure, reconnection, buffer expiry) and §12 FastAPI request hardening (finite checks, 422s, limits).
+- §5/§14 MQTT contracts, patient-isolation window identity (device+boot+assignment), prediction persistence pipeline.
 - §7 WildFly Elytron HTTPS + ACME + security headers (several parts BLOCKED: trusted TLS for `smart-care.duckdns.org`, DNS).
 - §9–§11 dataset re-engineering (patient-level splits, SHA-256 manifests), shared feature module + parity tests, MLflow lifecycle.
 - §12 FastAPI hardening + §15 clinical-safety regression tests.
