@@ -32,7 +32,14 @@ public class SecurityFilter implements ContainerRequestFilter {
     private static final Set<String> PUBLIC_GET_PATHS = Set.of(
             "health", "health/database", "health/ingestion");
 
-    @Inject public IdentityVerifier verifier;
+    // Package-private, not public: CDI (Weld) rejects a public field on a normal-scoped
+    // bean (WELD-000075). Tests inject a double through setVerifier(...).
+    @Inject IdentityVerifier verifier;
+
+    /** Test seam for injecting an in-memory verifier; production uses CDI field injection. */
+    public void setVerifier(IdentityVerifier verifier) {
+        this.verifier = verifier;
+    }
 
     @Override
     public void filter(ContainerRequestContext ctx) {
