@@ -18,7 +18,10 @@ class IngestionConfigTest {
                 IngestionConfig.deriveTopicPrefix("smartcare/v1/validated/+"));
         assertEquals("smartcare/v1/validated",
                 IngestionConfig.deriveTopicPrefix("smartcare/v1/validated"));
-        assertEquals("smartcare/v1/validated",
+        // A bare wildcard has no usable prefix, so it falls back to the default topic.
+        // The authoritative contract is now the raw topic (devices publish to
+        // smartcare/v1/raw/<deviceId>; the receiver validates). See IngestionConfig.DEFAULT_TOPIC.
+        assertEquals("smartcare/v1/raw",
                 IngestionConfig.deriveTopicPrefix("#"));
     }
 
@@ -37,7 +40,7 @@ class IngestionConfigTest {
 
         assertEquals(IngestionConfig.DEFAULT_BROKER_URL, config.brokerUrl());
         assertEquals(IngestionConfig.DEFAULT_TOPIC, config.topic());
-        assertEquals("smartcare/v1/validated", config.topicPrefix());
+        assertEquals("smartcare/v1/raw", config.topicPrefix());
         assertEquals(IngestionConfig.DEFAULT_CLIENT_ID, config.clientId());
         assertEquals(null, config.username());
         assertEquals(null, config.password());
