@@ -8,7 +8,6 @@ import jakarta.json.JsonValue;
 
 import java.io.StringReader;
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.util.Optional;
 
 /** JSON form of the introspection response exchanged between IAM and API. */
@@ -45,7 +44,7 @@ public final class IdentityJson {
                     json.getString("csrfToken", null),
                     Instant.parse(json.getString("expiresAt", ""))));
         } catch (JsonException | ClassCastException | IllegalArgumentException
-                 | DateTimeParseException | NullPointerException invalid) {
+                 | NullPointerException invalid) {
             return Optional.empty();
         }
     }
