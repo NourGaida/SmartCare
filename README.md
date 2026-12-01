@@ -7,380 +7,268 @@
 
 [![Java](https://img.shields.io/badge/Backend-Jakarta%20EE%2011-2563eb)](middleware/) [![MQTT](https://img.shields.io/badge/Messaging-MQTT-0f766e)](iot/) [![MongoDB](https://img.shields.io/badge/Storage-MongoDB-16a34a)](middleware/) [![ML](https://img.shields.io/badge/ML-Isolation%20Forest-7c3aed)](iot/mlops/) [![Status](https://img.shields.io/badge/Status-Research%20prototype-f59e0b)](#implementation-status)
 
-*An experimental end-to-end platform for physiological measurement ingestion, monitoring, anomaly detection and future early-warning workflows.*
+*An experimental platform for collecting physiological measurements, monitoring trends, and evaluating early-warning logic.*
 
 </div>
 
 > [!IMPORTANT]
-> **Academic prototype, not a medical device.** Simulated vital signs, anomaly labels and model predictions are for engineering evaluation only, not diagnosis, clinical triage or patient care.
-
-The connected patient and supervision portals, registration, local test accounts
-and MQTT sensor scenarios are available through the [connected Windows setup](docs/connected-care.md).
-
-## Contents
-
-- [Overview](#overview)
-- [Architecture](#architecture)
-- [Implementation status](#implementation-status)
-- [MQTT ingestion and reliability](#mqtt-ingestion-and-reliability)
-- [MongoDB persistence and ingestion records](#mongodb-persistence-and-ingestion-records)
-- [MLOps and experimental results](#mlops-and-experimental-results)
-- [Repository layout](#repository-layout)
-- [Quick start (Windows PowerShell)](#quick-start-windows-powershell)
-- [Backend API](#backend-api)
-- [Testing and CI](#testing-and-ci)
-- [Security, limitations and roadmap](#security-limitations-and-roadmap)
-- [Team and attribution](#team-and-attribution)
+> **Academic prototype.** Simulated vital signs, rule thresholds and model scores are for engineering evaluation only.
 
 ## Overview
 
-SmartCare aims to connect a wearable/edge sensing device to a reliable cloud-backed monitoring platform. The **current input is a Python simulator**; an **ESP32 + MAX30102** hardware source is planned. Measurements travel over MQTT through a Node-RED validation gateway, then a Jakarta EE middleware service independently validates and persists them to MongoDB. A separate Python MLOps pipeline has trained and evaluated an anomaly detector; real-time scoring and backend alert integration remain future work.
+SmartCare collects heart rate and SpO₂ measurements from a Python sensor simulator. The connected portals use the backend session and show data stored in MongoDB. The ESP32 and MAX30102 sensor are planned measurement sources.
 
-**Design principles:** backend-owned identity, device ownership and persistence; MQTT QoS 1 with application-level deduplication; separation of validation from anomaly detection; asynchronous ML so ingestion never blocks on inference; browser access through backend APIs rather than direct MQTT.
+| Role | Portal and access |
+| --- | --- |
+| Patient | [Patient portal](frontends/frontoffice/README.md) for registration, own readings and history, sensor status and own rule alerts. |
+| Professional | [Supervision portal](frontends/backoffice/README.md) for assigned patients, their readings and alerts, acknowledgement, and sensor simulation. |
+| Administrator | [Supervision portal](frontends/backoffice/README.md) with an administrative workspace for accounts, assignments, devices and model status. The connected clinical routes require a patient or assigned professional. Administrative data and model status still need backend integration. |
 
 ## Architecture
 
-![SmartCare architecture](docs/assets/architecture.png)
+### From code to deployment
 
-**Data path implemented in the repository:** `Simulator → Mosquitto → Node-RED → validated MQTT → Jakarta EE receiver → MongoDB`. **Designed but not yet connected:** `ESP32/MAX30102`, live ML scoring, backend alert rules and live PWA adapters. The Python rule-based duration detector exists as an independent component, but its end-to-end integration with the backend is not established.
+The delivery target uses an approved, immutable release on AWS Lightsail. Solid arrows show steps supported by the repository. Dashed arrows show work planned for the target release.
 
 ```mermaid
-flowchart LR
-    SIM["Python simulator"] -->|"raw / deviceId"| MQ[("Mosquitto")]
-    ESP["ESP32 + MAX30102 (planned)"] -.-> MQ
-    MQ --> NR["Node-RED validation"]
-    NR -->|"validated / deviceId"| MQ
-    NR -->|"rejected / deviceId"| MQ
-    MQ -->|"validated / all devices"| ING["Jakarta EE MQTT receiver"]
-    ING --> VAL["Backend revalidation"]
-    VAL --> REP["MongoDB repository"]
-    REP --> DB[("MongoDB")]
-    MQ -->|"validated / one device"| DET["Duration detector"]
-    DET -->|"detection events"| MQ
-    MQ -.-> ML["Real-time ML service (planned)"]
-    ML -.-> API["Alert and score APIs (planned)"]
-    DB -.-> API
-    API -.-> UI["Patient and supervision PWAs"]
+flowchart TB
+    Repo["SmartCare on GitHub"]
+    Repo --> AppChecks
+    Repo --> MLData
+
+    subgraph App["Application CI"]
+        AppChecks["Java and Python tests"] --> WAR["Build smartcare.war"]
+        WAR -.-> Images["Build Docker images"]
+        Images -.-> E2E["End-to-end and security tests"]
+        E2E -.-> AppArtifacts["Publish application artifacts"]
+    end
+
+    subgraph ML["ML pipeline"]
+        MLData["Training data<br/>versioned dataset releases planned"] --> Train["Train and evaluate"]
+        Train --> Tracking["MLflow experiment tracking"]
+        Tracking -.-> Registry["Model registry and promotion"]
+    end
+
+    AppArtifacts -.-> Bundle["Immutable release bundle<br/>WARs, image digests, ML model, checksums"]
+    Registry -.-> Bundle
+    Bundle -.-> Approval["Release approval"]
+    Approval -.-> CD["Continuous deployment"]
+    CD -.-> Lightsail["AWS Lightsail with Docker Compose<br/>smoke tests and rollback"]
 ```
 
+The application workflow builds and tests the Maven project and runs Python checks. CD on `main` is configured to rebuild a single WAR after successful CI, deploy it to WildFly over SSH, check application health and attempt to restore the previous WAR on failure. The full release bundle, image promotion and approval workflow are planned. An approved release running on Lightsail remains to be confirmed. [CI workflow](.github/workflows/ci.yml) · [CD workflow on main](https://github.com/NourGaida/SmartCare/blob/af5dca797a26bde8653aff5cc1736ce346b58d99/.github/workflows/deploy.yml)
+
+### Services at runtime
+
+The diagram places the services on the target Compose host. Solid arrows show exchanges implemented in the code or local configuration. Dashed arrows show the target sensor, the planned adapter from saved readings to ML input, and the planned prediction write.
+
+```mermaid
+flowchart TB
+    Browser["Patient, professional or administrator"]
+    Simulator["Python sensor simulator"]
+    Hardware["ESP32 and MAX30102"]
+
+    subgraph Host["Target host · AWS Lightsail + Docker Compose"]
+        Proxy["nginx HTTPS proxy"]
+        subgraph WildFly["WildFly 42 · Java 25"]
+            Portals["Patient and supervision frontends"]
+            IAM["IAM login and session module<br/>separate IAM WAR planned"]
+            API["API WAR"]
+            Core["Shared Core JAR"]
+            Portals -->|"Login and session"| IAM
+            Portals -->|"Authenticated data requests"| API
+            IAM --> Core
+            API --> Core
+        end
+
+        Proxy --> Portals
+        Raw["Mosquitto · raw readings"] --> Gateway["Node-RED validation"]
+        Gateway --> Validated["Mosquitto · validated readings"]
+        Validated --> Core
+        Core <-->|"Users, sessions, measurements, alerts"| Mongo[("MongoDB")]
+        Core -->|"After insert"| Saved["Mosquitto · persisted readings"]
+
+        Saved --> Rules["Rule detector · confirm or resolve"]
+        Rules --> RuleEvents["Mosquitto · rule events"]
+        RuleEvents -->|"Core verifies and saves rule alerts"| Core
+
+        LegacyInput["MQTT inference input"] --> Consumer["Python inference consumer"]
+        Saved -.->|"Planned input adapter"| Consumer
+        Consumer -->|"POST /predict"| FastAPI["FastAPI · shadow"]
+        FastAPI -->|"Score and flagged result"| Log["Consumer logs"]
+        FastAPI -.->|"Planned prediction write"| Mongo
+    end
+
+    Browser -->|"HTTPS"| Proxy
+    Simulator -->|"MQTT"| Raw
+    Hardware -.-> Raw
+    classDef rules fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef shadow fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    class Rules,RuleEvents rules
+    class LegacyInput,Consumer,FastAPI,Log shadow
+```
+
+Today the Maven reactor packages `core` and `iam` as JARs. Both JARs and the frontends are included in the `api` module's `smartcare.war`. The target separates IAM and API into WARs that use the shared Core JAR. [Maven reactor](middleware/pom.xml) · [IAM packaging](middleware/iam/pom.xml) · [WAR packaging](middleware/api/pom.xml)
 
 ## Implementation status
 
-| Subsystem | Current state | Evidence in repository |
-|---|---|---|
-| MQTT simulator, seven scenarios | **Implemented** | [`iot/simulator/`](iot/simulator/) |
-| Mosquitto + Node-RED Docker stack | **Configured** | [`iot/broker/docker-compose.yml`](iot/broker/docker-compose.yml) |
-| Node-RED raw-message validation and routing | **Implemented** | [`iot/gateway/flows/flows.json`](iot/gateway/flows/flows.json) |
-| MQTT receiver, revalidation and ingestion counters | **Implemented, integration tests included** | [`middleware/core/.../ingestion/`](middleware/core/src/main/java/com/smartcare/ingestion/) |
-| MongoDB schemas, indexes and deduplicated persistence | **Implemented, tests included** | [`middleware/core/.../persistence/`](middleware/core/src/main/java/com/smartcare/persistence/) |
-| Health endpoints | **Implemented** | [`middleware/api/`](middleware/api/) |
-| Duration-based MQTT anomaly detector | **Implemented as a separate service** | [`iot/detection/`](iot/detection/) |
-| Synthetic dataset, feature engineering, Isolation Forest | **Implemented; offline evaluation recorded** | [`iot/mlops/`](iot/mlops/) |
-| MLflow tracking | **Integrated into training script** | [`iot/mlops/src/train.py`](iot/mlops/src/train.py) |
-| Patient and supervision PWAs | **Server-backed sign-in and separate demo dashboards** | [`frontends/`](frontends/) |
-| ESP32/MAX30102 acquisition | **Planned** | Hardware scope |
-| Real-time ML inference / persisted scores | **Planned** | Model is trained offline only |
-| Authentication and sessions | **Implemented** | [`middleware/iam/`](middleware/iam/) and [`middleware/api/`](middleware/api/) |
-| REST domain endpoints and alert workflow | **Planned** | [`docs/frontend/api-proposal.md`](docs/frontend/api-proposal.md) |
-| Frontend live API integration | **Planned** | Current demo adapters |
+| Area | Supported by this checkout | Planned or to be confirmed |
+| --- | --- | --- |
+| Connected care | Patient registration, cookie sessions, own or assigned readings, rule alerts and professional acknowledgement. The Windows profile starts the broker, gateway, WildFly and rule detector. | ESP32/MAX30102 ingestion and server integration for the administrative screens. [Connected setup](docs/connected-care.md) · [Care routes](middleware/api/src/main/java/com/smartcare/api/CareResource.java) |
+| HTTPS and hosting | Local nginx Compose profile, WildFly 42/Java 25 Dockerfile, and scripts for local certificates, proxy forwarding and HTTPS smoke tests. | Combined Lightsail Compose deployment and operational verification. [HTTPS guide](docs/https-pwa/README.md) · [Compose](docker/compose.https.yml) · [Dockerfile](docker/Dockerfile.wildfly-proxy) · [WildFly CLI](scripts/wildfly-proxy.cli) · [Smoke script](scripts/smoke-https.ps1) |
+| MQTT and operations | Local port bindings, a Docker network and persistent broker and MongoDB volumes. The Java receiver supports MQTT credentials and exposes ingestion health counters. | Authenticated MQTT and per-topic ACLs, private service networking, managed secrets, durable storage for all stateful services, metrics, backup and restore checks. [Connected Compose](iot/broker/compose.connected.yml) · [MongoDB setup](scripts/init-local-care.ps1) · [Mosquitto settings](iot/broker/mosquitto.conf) |
+| Machine learning | Offline experiments, a trained BIDMC model bundle, FastAPI predictions in `shadow` mode and a separate MQTT consumer. | Versioned dataset releases, model registry, connected inference input, prediction storage and a backend model-status route. [ML validation](docs/iot/mlops-validation.md) · [Inference service](iot/mlops/api/main.py) |
 
 ## MQTT ingestion and reliability
 
-![Ingestion pipeline](docs/assets/ingestion.png)
+| Exact topic or subscription | Producer | Consumer or destination |
+| --- | --- | --- |
+| `smartcare/v1/raw/{deviceId}` | Python simulator | Node-RED subscribes to `smartcare/v1/raw/#`. [Simulator](iot/simulator/simulator.py) |
+| `smartcare/v1/validated/{deviceId}` | Node-RED | The Java receiver subscribes to `smartcare/v1/validated/#` by default. [Gateway flow](iot/gateway/flows/flows.json) · [Receiver configuration](middleware/core/src/main/java/com/smartcare/ingestion/IngestionConfig.java) |
+| `smartcare/v1/rejected/{deviceId}` | Node-RED | Diagnostic subscribers can inspect rejected payloads. The gateway keeps them out of the validated feed. [Gateway flow](iot/gateway/flows/flows.json) |
+| `smartcare/v1/persisted/{deviceId}` | Java `MqttReceiver` after a successful insert | `mqtt_detector.py` subscribes to `smartcare/v1/persisted/+` in the connected profile. Its standalone default is `smartcare/v1/validated/+`. [Receiver](middleware/core/src/main/java/com/smartcare/ingestion/MqttReceiver.java) · [Rule detector](iot/detection/mqtt_detector.py) · [Connected launcher](scripts/start-local-care.ps1) |
+| `smartcare/v1/detection/events` | Python rule detector | Java `MqttReceiver` passes events to `DetectionEventHandler`. [Event handler](middleware/core/src/main/java/com/smartcare/ingestion/DetectionEventHandler.java) |
+| `smartcare/v1/devices/+/readings` | No publisher in the connected pipeline | The standalone Python inference consumer subscribes here. [Inference consumer](iot/mlops/api/mqtt_inference.py) |
 
-### MQTT topics
+The simulator publishes QoS 1 readings with a device ID, boot ID, sequence and acquisition timestamp. Node-RED checks the payload and routes it to the validated or rejected topic. Java validates again, resolves the owner from the device assignment and deduplicates on `(deviceId, bootId, sequence)` before inserting. The portals query the saved readings through authorized HTTP routes. [Message contract](docs/iot/message-contract.md) · [Measurement repository](middleware/core/src/main/java/com/smartcare/persistence/MeasurementRepository.java) · [Patient history route](middleware/api/src/main/java/com/smartcare/api/PatientMeasurementsResource.java)
 
-| Topic | Producer → consumer | Purpose |
-|---|---|---|
-| `smartcare/v1/raw/{deviceId}` | Simulator → gateway | Original sensor reading |
-| `smartcare/v1/validated/{deviceId}` | Gateway → middleware / detector | Gateway-accepted reading |
-| `smartcare/v1/rejected/{deviceId}` | Gateway → observers | Rejected payload plus reason |
-| `smartcare/v1/detection/events` | Duration detector → observers | Rule-based anomaly events |
-| `smartcare/v1/status/{deviceId}` | Reserved | Not implemented in the old contract |
-| `smartcare/v1/ml/predictions` | Planned ML service | Not yet implemented |
-
-The raw/validated messages use **JSON**, **MQTT QoS 1** and **retain=false**. QoS 1 means *at least once*, not exactly once: duplicate delivery is possible and handled at the application/database layer.
-
-### Example measurement
-
-```json
-{
-  "schemaVersion": 1,
-  "deviceId": "sc-001",
-  "bootId": "c0f2e7a5-97bc-4f5b-aed9-859f16c38b6a",
-  "sequence": 1,
-  "acquiredAtUtc": "2026-11-08T20:00:00Z",
-  "heartRate": 78,
-  "spo2": 98,
-  "quality": "good",
-  "reason": null,
-  "clockStatus": "synced",
-  "source": "simulated"
-}
-```
-
-`deviceId` identifies a device, `bootId` distinguishes device restarts and `sequence` identifies a logical sample within a boot. The **unique logical ingestion key is `(deviceId, bootId, sequence)`**. The device payload intentionally has **no `patientId`**: ownership is resolved by the backend rather than trusted from an MQTT publisher.
-
-### Validation stages
-
-1. **Gateway:** Node-RED subscribes to `raw/#`, checks the schema version, topic/device match, identifiers, sequence, timestamp, quality, physiological ranges and duplicates/old sequences, then routes to `validated/{deviceId}` or `rejected/{deviceId}`.
-2. **Backend:** The MQTT receiver subscribes to `validated/#` and **revalidates** the payload and topic independently. A gateway acceptance is not treated as proof of safety.
-3. **Persistence:** `MeasurementRepository` inserts a measurement using the MongoDB unique index. Redeliveries are classified as duplicates instead of creating a second record.
-4. **Observability:** `IngestionCounters` tracks `received`, `saved`, `duplicate`, `rejected`, `storeFailed`, connection state, last message time, last rejection reason and rejection counts by reason.
-
-**Important distinction:** Gateway validation is not a clinical rule engine. The duration detector in `iot/detection/` and the trained Isolation Forest are separate anomaly-analysis components.
-
-### Simulator test scenarios
-
-| Scenario | Intended behavior |
-|---|---|
-| `normal` | Normal-range HR and SpO₂ |
-| `spike` | Short extreme HR spike |
-| `sustained` | Persistently elevated HR / reduced SpO₂ |
-| `missing` | Sequence gaps without published samples |
-| `duplicates` | Repeated logical measurements |
-| `disconnect` | MQTT connection interruption / reconnect |
-| `invalid` | Null measurements with invalid quality and reason |
-| `all` | Run the available scenarios |
-
-Detailed contract and ingestion audit: [`docs/iot/message-contract.md`](docs/iot/message-contract.md) · [`docs/mqtt-ingestion-audit.md`](docs/mqtt-ingestion-audit.md).
+**Rule alerts.** The detector reads the persisted-reading notifications and publishes confirmation or resolution events. Java checks the event against a stored measurement and creates or updates the alert in MongoDB. Patients can read their own alerts. Assigned professionals can read and acknowledge them. [Event handler](middleware/core/src/main/java/com/smartcare/ingestion/DetectionEventHandler.java) · [Alert repository](middleware/core/src/main/java/com/smartcare/persistence/AlertRepository.java) · [Care routes](middleware/api/src/main/java/com/smartcare/api/CareResource.java)
 
 ## MongoDB persistence and ingestion records
 
-The `middleware/` Maven reactor contains `core` (ingestion and persistence), `iam` (authentication and sessions) and `api` (JAX-RS WAR). `SchemaInitializer` defines database validators and indexes in database `smartcare`.
-
-| Collection | Current purpose |
-|---|---|
-| `measurements` | Physiological records, with unique index `uq_device_boot_sequence` on `(deviceId, bootId, sequence)` |
-| `devices` | Device registry |
-| `device_ownership` | Device-to-owner relationships |
-| `users` | User records |
-| `assignments` | Professional-to-patient assignments |
-| `sessions`, `login_attempts` | Server sessions and counters for failed sign-ins |
-| `scores`, `alerts`, `audit`, `configuration` | **Planned**, not currently initialized |
-
-**Ingestion outcomes:** a valid new record is saved; a previously seen `(deviceId, bootId, sequence)` is counted as a duplicate; an invalid message is rejected with a reason; a storage error is tracked separately. This is critical because MQTT can retransmit messages after connection failures.
-
-The ingestion health endpoint provides operational counters, **not** a patient history API. The business API for browsing measurements, scores, alerts and ownership is still proposed.
+MongoDB stores users, sessions, login attempts, device ownership and assignments, measurements, alert episodes and simulation runs. The patient relationship is resolved server-side from device ownership at ingestion and applied again through session and assignment checks at read time. The connected profile seeds clearly identified simulated measurements for local testing. [Persistence code](middleware/core/src/main/java/com/smartcare/persistence/) · [Local fixture guide](docs/connected-care.md)
 
 ## MLOps and experimental results
 
-### Offline pipeline
+**Shadow inference.** The MQTT consumer expects `patientId`, `timestamp`, `valid` and `quality: "GOOD"` on its own input feed. It sends five-reading windows to FastAPI `POST /predict` and logs the returned anomaly score, flag and mode. FastAPI returns `mode: "shadow"` and `clinicalAlert: false`. Prediction storage in MongoDB is planned. The rule detector continues on its separate MQTT path when inference is unavailable. [Consumer](iot/mlops/api/mqtt_inference.py) · [FastAPI](iot/mlops/api/main.py) · [Rule and inference tests](docs/iot/mlops-validation.md)
 
-```mermaid
-flowchart LR
-    A["Seven simulator scenarios"] --> B["3840 synthetic records; 210 sessions"]
-    B --> C["Clean and deduplicate; rolling window of 5"]
-    C --> D["Ten numerical features"]
-    D --> E["Session-level train, validation and test split"]
-    E --> F["StandardScaler and Isolation Forest"]
-    F --> G["Threshold selected on validation"]
-    G --> H["Test metrics and joblib model"]
-    H --> I["MLflow experiment"]
-    I -.-> J["Real-time MQTT inference (planned)"]
-```
+The repository includes synthetic experiments and a separate BIDMC pipeline with preprocessing, training, evaluation and MLflow tracking with SQLite. The BIDMC bundle served by FastAPI uses the 95th percentile of validation scores as its threshold. The score describes how unusual a window looks to the model. [Synthetic training](iot/mlops/src/train.py) · [BIDMC preprocessing](iot/mlops/src/preprocess_real.py) · [BIDMC training](iot/mlops/src/train_real.py) · [MLflow tracking](iot/mlops/src/log_real_mlflow.py) · [BIDMC bundle](iot/mlops/models/bidmc/isolation_forest_bidmc.joblib) · [BIDMC evaluation](iot/mlops/reports/bidmc/evaluation_real.json)
 
-
-The synthetic dataset was generated from the existing simulator with deterministic seeds and virtual time. The model was trained on **1,638 normal training windows** using `StandardScaler` and `IsolationForest(n_estimators=200, random_state=42)`. Ten features describe rolling heart-rate and SpO₂ windows: means, standard deviations, minima, maxima and deltas. The split is **by session**, not by individual measurement, to reduce leakage.
-
-| Split | Feature windows | Sessions | Anomaly windows |
-|---|---:|---:|---:|
-| Train | 2,079 | 126 | 441 |
-| Validation | 429 | 26 | 89 |
-| Test | 462 | 28 | 100 |
-
-The training script chooses a threshold on **validation** (recorded threshold `0.0754979655`) and then evaluates on the held-out test set. Higher anomaly scores indicate more anomalous windows.
-
-### Recorded model performance
-
-![Model metrics](docs/assets/ml_metrics.png)
-
-| Metric | Validation | Test |
-|---|---:|---:|
-| Precision | 0.8409 | **0.8571** |
-| Recall | 0.8315 | **0.8400** |
-| F1-score | 0.8362 | **0.8485** |
-| ROC-AUC | 0.9666 | **0.9687** |
-| Average precision | 0.8997 | **0.9218** |
-| False positives | 14 | 14 |
-| False negatives | 15 | 16 |
-
-![Test confusion matrix](docs/assets/confusion_matrix.png)
-
-**Interpretation:** Of 100 anomaly-labeled test windows, 84 were detected and 16 missed; 14 normal windows were flagged incorrectly. These labels come from synthetic scenario/rule generation, so these figures **do not establish clinical sensitivity or generalization to real patients**. The result is an engineering baseline, not a validated medical model.
-
-**Artifacts:** [`iot/mlops/reports/evaluation.json`](iot/mlops/reports/evaluation.json), [`iot/mlops/models/isolation_forest.joblib`](iot/mlops/models/isolation_forest.joblib). The local joblib bundle stores the estimator, feature ordering and threshold. MLflow logging is implemented in `train.py`; registry deployment and production monitoring are not complete.
-
-**Next ML priorities:** align offline and online window reset behavior for missing/invalid readings, implement real-time inference over validated MQTT, persist model version + score, compare against the duration detector, add data/model lineage and drift monitoring, and validate on more realistic data.
+On held-out labelled synthetic scenarios, precision is **0.857**, recall **0.840**, F1 **0.848** and ROC AUC **0.969**. [Synthetic evaluation](iot/mlops/reports/evaluation.json) · [Model card](docs/iot/model-card.md)
 
 ## Repository layout
 
-```text
-SmartCare/
-├── .github/workflows/ci.yml
-├── attribution.md
-├── docs/
-│   ├── mqtt-ingestion-audit.md
-│   ├── frontend/                 # API proposal and access verification
-│   ├── iot/                      # message contract, model card, reports
-│   ├── prompts/                  # AI-assistance provenance
-│   └── assets/                   # README diagrams and result charts
-├── iot/
-│   ├── broker/                   # Mosquitto + Node-RED Compose
-│   ├── gateway/flows/flows.json
-│   ├── simulator/                # scenarios and tests
-│   ├── detection/                # temporal/duration detector
-│   └── mlops/
-│       ├── src/                  # generate_dataset, features, preprocess, train
-│       ├── data/                 # raw and processed CSVs
-│       ├── models/               # local model bundle
-│       └── reports/evaluation.json
-├── middleware/
-│   ├── core/                     # ingestion + MongoDB persistence
-│   ├── iam/                      # authentication and sessions
-│   └── api/                      # health and authentication endpoints + WAR
-├── frontends/
-│   ├── frontoffice/              # patient PWA
-│   ├── backoffice/               # staff/admin PWA
-│   ├── shared/
-│   └── tests/
-└── scripts/
-```
+| Path | Contents |
+| --- | --- |
+| [`middleware/`](middleware/) | Maven modules `core`, `iam` and `api`. |
+| [`frontends/`](frontends/) | Patient and supervision PWAs, shared modules and tests. |
+| [`iot/`](iot/) | Broker and gateway, simulator, rule detection and MLOps. |
+| [`docker/`](docker/) and [`scripts/`](scripts/) | Local HTTPS proxy, WildFly configuration, setup and verification. |
+| [`docs/`](docs/) | API and message contracts, experiment reports and verification guides. |
 
 ## Quick start (Windows PowerShell)
 
-### Prerequisites
+### Connected portals
 
-Docker Desktop, Python 3.12+ for the simulator/MLOps environment, Node.js 22 for frontend tests, Maven 3.9+, JDK 25, WildFly 42, and MongoDB accessible at `localhost:27017`.
+Install Docker Desktop, WildFly 42, JDK 25, Maven 3.9+, Node.js 22 and Python 3.10 or later. Start Docker Desktop. Run from the repository root, with Maven on your PATH and `JAVA_HOME` pointing to JDK 25. Set `$wildfly` to your installed WildFly directory.
 
-### 1. Start Mosquitto and Node-RED
+```powershell
+py -3 -m venv .venv-simulator
+.\.venv-simulator\Scripts\python.exe -m pip install -r iot/simulator/requirements.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\init-local-care.ps1
+
+$wildfly = 'C:\path\to\wildfly-42.0.0.Final'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-local-care.ps1 -WildFlyHome $wildfly -JavaHome $env:JAVA_HOME -Maven mvn
+```
+
+| Screen | Local URL |
+| --- | --- |
+| Patient | <http://localhost:8085/smartcare/frontends/frontoffice/> |
+| Supervision | <http://localhost:8085/smartcare/frontends/backoffice/> |
+| Sensor simulation | <http://localhost:8085/smartcare/frontends/backoffice/#simulation> |
+
+The connected guide covers local test sign-in, simulations and the HTTP integration test. The HTTPS guide covers TLS setup and PWA installation. [Connected Windows guide](docs/connected-care.md) · [HTTPS setup](docs/https-pwa/README.md)
+
+### MQTT gateway and simulator on their own
+
+Use the separate MQTT development profile to inspect messages. From the repository root, start Mosquitto and Node-RED.
 
 ```powershell
 docker volume create smartcare_nodered_data
 docker compose -f iot/broker/docker-compose.yml up -d
 ```
 
-Mosquitto is bound to `127.0.0.1:1883`; Node-RED is available at <http://127.0.0.1:1880>. Import `iot/gateway/flows/flows.json` using Node-RED **Menu → Import**, configure its broker hostname as `smartcare-mosquitto` and deploy.
-
-### 2. Start the simulator
-
-```powershell
-py -3 -m venv .venv-simulator
-.\.venv-simulator\Scripts\python.exe -m pip install -r iot/simulator/requirements.txt
-.\.venv-simulator\Scripts\python.exe iot/simulator/simulator.py --scenario normal
-```
-
-To observe the gateway output:
+Open [Node-RED locally](http://127.0.0.1:1880), import the [gateway flow](iot/gateway/flows/flows.json), set its broker hostname to `smartcare-mosquitto` and deploy. Mosquitto is bound to host port 1883. Use the simulator environment from the connected setup. Start the subscriber in a separate terminal to see the gateway output.
 
 ```powershell
 docker exec -it smartcare-mosquitto mosquitto_sub -h localhost -t "smartcare/v1/validated/#" -t "smartcare/v1/rejected/#" -v
 ```
 
-### 3. Build and deploy the middleware
+```powershell
+.\.venv-simulator\Scripts\python.exe iot/simulator/simulator.py --host localhost --port 1883 --scenario normal
+```
 
-Ensure MongoDB is running locally, then:
+The simulator guide lists the remaining scenarios and their expected output. [Simulator guide](iot/simulator/README.md)
+
+### Standalone WAR
+
+With MongoDB and Mosquitto running locally, build and deploy to a running WildFly instance. Set `$wildfly` to your installation path as above. The CLI file keeps the WAR path quoted on Windows.
 
 ```powershell
 mvn -f middleware/pom.xml clean package
-# Set this to your local WildFly 42 installation:
-$wildfly = "C:\path\to\wildfly-42.0.0.Final"
-& "$wildfly\bin\jboss-cli.bat" --connect --command="deploy $((Resolve-Path 'middleware/api/target/smartcare.war').Path) --force"
+$war = (Resolve-Path .\middleware\api\target\smartcare.war).Path
+$deployCli = Join-Path (Split-Path $war) 'deploy.cli'
+[IO.File]::WriteAllText($deployCli, ('deploy "' + $war + '" --force'), [Text.UTF8Encoding]::new($false))
+& "$wildfly\bin\jboss-cli.bat" --connect --file=$deployCli
 ```
 
-After WildFly starts, check `http://localhost:8080/smartcare/api/health`, `/health/database` and `/health/ingestion`. The receiver is configured through environment variables; see below.
+On the default HTTP port 8080, check the application, database and MQTT receiver. [Application health](http://localhost:8080/smartcare/api/health) · [Database health](http://localhost:8080/smartcare/api/health/database) · [Ingestion health](http://localhost:8080/smartcare/api/health/ingestion) · [Middleware guide](middleware/README.md)
 
-### 4. Open the portals
+### Offline ML experiment
 
-WildFly serves the portals on the same origin as the API. Use a local account from
-[`scripts/seed-dev-users.ps1`](scripts/seed-dev-users.ps1) to test server sign-in.
-
-- Patient portal: <http://localhost:8080/smartcare/frontends/frontoffice/>
-- Supervision portal: <http://localhost:8080/smartcare/frontends/backoffice/>
-
-To open the static demo dashboards, run from the repository root:
-
-```powershell
-py -3 -m http.server 8081 --bind 127.0.0.1
-```
-
-- Patient PWA: <http://127.0.0.1:8081/frontends/frontoffice/>
-- Supervision PWA: <http://127.0.0.1:8081/frontends/backoffice/>
-
-These static-server URLs open the dashboards with demo fixtures.
-
-### 5. Reproduce the offline ML pipeline
-
-Create a separate environment with the project's ML dependencies (not included as a pinned `requirements.txt` in the uploaded archive), then run:
+The synthetic ML experiment needs a separate Python environment with the simulator and ML dependencies and MLflow installed. Training dependencies are not yet pinned together. Run these commands from the repository root on Windows.
 
 ```powershell
 python iot/mlops/src/generate_dataset.py
 python iot/mlops/src/preprocess.py
-# In another terminal, start MLflow tracking:
+
+# Start tracking in another terminal with the same environment.
 python -m mlflow server --backend-store-uri sqlite:///mlflow.db --host 127.0.0.1 --port 5000
-# With MLflow running:
+
+# With tracking running, train and log the experiment.
 python iot/mlops/src/train.py
 ```
 
-MLflow UI: <http://127.0.0.1:5000>. The model training script expects this tracking endpoint; do not run it without the server unless you change the tracking configuration.
+The [MLflow UI](http://127.0.0.1:5000) shows the logged metrics and artifacts.
 
 ## Backend API
 
-| Method | URL (WildFly at localhost:8080) | Meaning |
-|---|---|---|
-| `GET` | `/smartcare/api/health` | Application liveness; expected `{"status":"ok"}` |
-| `GET` | `/smartcare/api/health/database` | MongoDB connectivity and schema readiness (200/503) |
-| `GET` | `/smartcare/api/health/ingestion` | MQTT receiver connectivity and ingestion counters (200/503) |
-| `POST` | `/smartcare/api/auth/login` | Sign in and set the session cookie |
-| `GET` | `/smartcare/api/session` | Read the signed-in account, role, expiry, and CSRF token |
-| `POST` | `/smartcare/api/auth/logout` | Invalidate the session using the cookie and `X-CSRF-Token` |
+Paths are relative to `/smartcare/api` on the WildFly origin.
 
-### Middleware configuration
+| Method and path | Behavior |
+| --- | --- |
+| `GET /health`, `GET /health/database`, `GET /health/ingestion` | Application liveness, MongoDB readiness and MQTT health. [Middleware guide](middleware/README.md) |
+| `POST /auth/signup`, `POST /auth/login`, `POST /auth/logout`, `GET /session` | Patient signup, sign-in, CSRF-protected sign-out and current session. [Auth resource](middleware/api/src/main/java/com/smartcare/api/auth/AuthResource.java) · [Session resource](middleware/api/src/main/java/com/smartcare/api/auth/SessionResource.java) |
+| `GET /me/measurements`, `GET /me/alerts`, `GET /me/devices` | Patient data scoped to the session. [History resource](middleware/api/src/main/java/com/smartcare/api/PatientMeasurementsResource.java) · [Care resource](middleware/api/src/main/java/com/smartcare/api/CareResource.java) |
+| `GET /patients`, `GET /patients/{patientId}/measurements`, `GET /patients/{patientId}/alerts` | Professional visits scoped to assigned patients. [Care resource](middleware/api/src/main/java/com/smartcare/api/CareResource.java) |
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `MONGODB_URI` | `mongodb://localhost:27017` | MongoDB connection |
-| `MONGODB_DATABASE` | `smartcare` | Database |
-| `MQTT_ENABLED` | `true` | Enable MQTT receiver |
-| `MQTT_BROKER_URL` | `tcp://localhost:1883` | Broker URI |
-| `MQTT_TOPIC` | `smartcare/v1/validated/#` | Subscription |
-| `MQTT_CLIENT_ID` | `smartcare-middleware` | Receiver client identifier |
-| `MQTT_USERNAME`, `MQTT_PASSWORD` | unset | Optional credentials |
-| `MQTT_QOS` | `1` | Subscription QoS |
-| `MQTT_CLEAN_SESSION` | `false` | Session persistence |
-| `MQTT_ACCEPTED_CLOCK_STATUS` | `synced` | Accepted clock states |
-
-See [`middleware/README.md`](middleware/README.md) for further details.
+A standalone backend uses `MONGODB_URI` and `MONGODB_DATABASE` for storage and `MQTT_BROKER_URL`, `MQTT_TOPIC` and `MQTT_CLIENT_ID` for ingestion. Set `SMARTCARE_SESSION_SECURE=true` for the HTTPS profile. [Backend configuration](middleware/README.md) · [WildFly proxy image](docker/Dockerfile.wildfly-proxy)
 
 ## Testing and CI
 
+Run from the repository root. Java integration tests require MongoDB on 27017 and Mosquitto on 1883. The simulator and frontend unit tests run without live services.
+
 ```powershell
-# Simulator
-python -m unittest IoT.simulator.tests.test_simulator -v
-
-# Duration detector
-python -m pytest iot/detection/tests -q
-
-# Frontend
-node --test frontends/tests/frontend.test.mjs frontends/tests/access-demo.test.mjs
-
-# Backend (integration tests require MongoDB and Mosquitto)
 mvn -f middleware/pom.xml clean verify
+.\.venv-simulator\Scripts\python.exe -m unittest iot.simulator.tests.test_simulator -v
+node --test (Get-ChildItem .\frontends\tests\*.test.mjs).FullName
+
+# Inference and rule detection, using the Python version pinned in CI.
+py -3.14 -m venv .venv-mlops
+.\.venv-mlops\Scripts\python.exe -m pip install -r iot/mlops/requirements-test.txt
+.\.venv-mlops\Scripts\python.exe -m pytest -q -rs iot/mlops/tests iot/detection/tests
 ```
 
-GitHub Actions is defined in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). The gateway flow is not yet automatically tested end-to-end in CI, and proposed server-side access tests remain blocked until the relevant API endpoints are implemented.
+This checkout defines Java, simulator and inference/rule jobs. The workflow on `main` at `af5dca7` also defines frontend checks, and live HTTP tests use separately configured authorization fixtures. [CI in this checkout](.github/workflows/ci.yml) · [CI on main](https://github.com/NourGaida/SmartCare/blob/af5dca797a26bde8653aff5cc1736ce346b58d99/.github/workflows/ci.yml) · [Access verification matrix](docs/frontend/access-verification.md) · [Connected verification guide](docs/connected-care.md#vérifications)
 
 ## Security, limitations and roadmap
 
-**Current limitations:** local Mosquitto permits anonymous access and has no TLS. REST domain APIs, score persistence, alert workflows, real-time ML inference, and hardware acquisition are pending. The synthetic ML evaluation is for engineering use only.
+The local Mosquitto configuration allows anonymous connections on its listener. The Lightsail target calls for broker authentication and topic ACLs for each producer and consumer. The target also keeps WildFly management, MongoDB and ML services on private networks and injects credentials and TLS keys through deployment secrets. The checked-in Compose profiles and scripts are for local use. [Mosquitto configuration](iot/broker/mosquitto.conf) · [HTTPS setup](docs/https-pwa/README.md)
 
-**Priority roadmap:** (1) harmonize casing and reproducible environments, (2) automate gateway-to-database end-to-end ingestion tests, (3) integrate real-time MQTT ML scoring with matching feature semantics, (4) persist scores and implement alerts, (5) enforce roles and assignments on the domain APIs, (6) connect PWAs to real APIs, (7) validate ESP32/MAX30102 acquisition and secure MQTT, (8) add operational dashboards, drift checks and CI/CD for models.
+The target release needs versioned data and model artifacts, digest-pinned images, metrics and health checks, backup and restore procedures, and a validated rollback of the full release. ML input adaptation and score persistence need verification alongside the existing rule-alert path.
 
 ## Team and attribution
 
 **SUP'COM · COT · Team 9** — Nour Gaïda · Hadil Karous · Nour Shili.
 
-This project uses third-party libraries and AI-assisted development. The required academic integrity declaration, prompt journal and code provenance are maintained in [`attribution.md`](attribution.md). Contributions should be reviewed and updated each sprint.
-
----
-
-*Built for learning about dependable IoT ingestion, distributed systems, data engineering and MLOps—not for clinical deployment.*
+The academic integrity declaration records third-party dependencies, AI assistance, prompt provenance and review status. [Attribution](attribution.md)
