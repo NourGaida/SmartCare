@@ -1,21 +1,26 @@
 # SmartCare MQTT permissions (Mosquitto ACL). Anonymous access is disabled.
 
 # API WAR (Java ingestion that replaced Node-RED): reads raw device data and rule
-# events, publishes post-persistence notifications and minimised rejection notices.
+# events, publishes post-persistence notifications and minimised rejection notices,
+# and reads experimental ML predictions to persist them.
 user smartcare-api
 topic read smartcare/v1/raw/#
 topic write smartcare/v1/persisted/#
 topic write smartcare/v1/rejected/#
 topic read smartcare/v1/detection/events
+topic read smartcare/v1/ml/predictions
 
 # Rule worker: the only account allowed to publish clinical rule events.
 user smartcare-detector
 topic read smartcare/v1/persisted/#
 topic write smartcare/v1/detection/events
 
-# Experimental ML shadow worker: read-only, it can never publish an alert.
+# Experimental ML shadow worker: reads persisted measurements and may publish ONLY
+# experimental predictions. It can never publish raw, persisted or rule-event topics,
+# so an ML score can never become a clinical alert.
 user smartcare-ml
 topic read smartcare/v1/persisted/#
+topic write smartcare/v1/ml/predictions
 
 # Devices (and the simulator): username == deviceId, may publish to its own raw topic only.
 pattern write smartcare/v1/raw/%u
