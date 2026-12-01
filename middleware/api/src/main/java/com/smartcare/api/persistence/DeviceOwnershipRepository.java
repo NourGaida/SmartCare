@@ -42,4 +42,13 @@ public class DeviceOwnershipRepository {
                         Filters.gt("validTo", acquiredAt)));
         return collection.find(filter).sort(Sorts.descending("validFrom")).into(new ArrayList<>());
     }
+
+    /** Every device the patient has ever owned (across all ownership intervals). */
+    public List<String> findDeviceIdsForPatient(String patientId) {
+        if (patientId == null || patientId.isBlank()) {
+            throw new IllegalArgumentException("patientId is required");
+        }
+        return collection.distinct("deviceId", Filters.eq("patientId", patientId), String.class)
+                .into(new ArrayList<>());
+    }
 }

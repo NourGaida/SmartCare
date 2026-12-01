@@ -11,13 +11,14 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.bson.Document;
 
-import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.logging.Logger;
 
 import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.in;
 import static com.mongodb.client.model.Sorts.descending;
 
 /**
@@ -71,6 +72,19 @@ public class MlPredictionRepository implements PredictionStore {
         schemaInitializer.ensureReady();
         return collection.find(eq("deviceId", deviceId))
                 .sort(descending("createdAt"))
+                .map(MlPredictionRepository::fromDocument)
+                .into(new ArrayList<>());
+    }
+
+    /** Predictions for the given assignment identities, newest first, capped at {@code limit}. */
+    public List<MlPrediction> findByAssignmentIds(Collection<String> assignmentIds, int limit) {
+        if (assignmentIds == null || assignmentIds.isEmpty()) {
+            return List.of();
+        }
+        schemaInitializer.ensureReady();
+        return collection.find(in("assignmentId", assignmentIds))
+                .sort(descending("createdAt"))
+                .limit(Math.max(1, limit))
                 .map(MlPredictionRepository::fromDocument)
                 .into(new ArrayList<>());
     }
