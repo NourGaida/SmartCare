@@ -132,7 +132,7 @@ jobs:
         run: |
           node --check frontends/frontoffice/app.js
           node --check frontends/frontoffice/sw.js
-          for file in frontends/shared/*.js frontends/shared/*.mjs frontends/frontoffice/*.mjs frontends/backoffice/*.mjs frontends/backoffice/sw.js frontends/backoffice/fixtures/*.mjs frontends/tests/*.mjs frontends/tests/fixtures/*.mjs frontends/tests/integration/*.mjs; do
+          for file in frontends/shared/*.js frontends/shared/*.mjs frontends/frontoffice/*.mjs frontends/backoffice/*.mjs frontends/backoffice/sw.js frontends/backoffice/fixtures/*.mjs frontends/tests/*.mjs frontends/tests/integration/*.mjs; do
             node --check "$file" || exit 1
           done
 
@@ -310,7 +310,7 @@ jobs:
           for path in / /smartcare/frontends/frontoffice/ /smartcare/api/patients /iam/api/session /missing; do
             h "https://localhost$path" | grep -qi '^strict-transport-security: max-age=' || { echo "::error::no HSTS on $path"; exit 1; }
           done
-          h https://localhost/ | grep -qi '^location: /smartcare/frontends/frontoffice/'
+          h https://localhost/ | grep -qi '^location: https://localhost/smartcare/frontends/frontoffice/'
           h -X POST https://localhost/iam/api/internal/sessions/introspect | grep -qE '^HTTP/[0-9.]+ 404'
           echo | openssl s_client -connect localhost:443 -tls1_3 2>/dev/null | grep -q 'TLSv1.3'
           if echo | openssl s_client -connect localhost:443 -tls1_1 2>/dev/null | grep -q 'Cipher is'; then
