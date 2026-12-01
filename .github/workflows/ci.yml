@@ -234,7 +234,10 @@ jobs:
           echo "COMPOSE=docker compose --env-file deploy/versions.env --env-file $data/smartcare.env -f deploy/docker-compose.yml" >> "$GITHUB_ENV"
 
       - name: Broker accounts (service accounts + one device)
-        run: sudo -E deploy/scripts/mqtt-passwords.sh "sc-ci-001:${DEVICE_PASSWORD}"
+        # sudo is needed so the broker (uid 1883) can own the generated passwd file; GitHub
+        # runners ignore `sudo -E`, so pass the data dir explicitly (it is a path, not a secret;
+        # the MQTT passwords are sourced from smartcare.env inside the script, never via argv).
+        run: sudo SMARTCARE_DATA_DIR="$SMARTCARE_DATA_DIR" deploy/scripts/mqtt-passwords.sh "sc-ci-001:${DEVICE_PASSWORD}"
 
       - name: Start WildFly, MongoDB, Mosquitto and the rule worker (no Caddy, no Node-RED)
         run: $COMPOSE up -d --build wildfly mongodb mosquitto detector
