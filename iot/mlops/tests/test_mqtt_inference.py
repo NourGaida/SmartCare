@@ -64,7 +64,13 @@ def test_mqtt_shadow_observes_actual_prediction_without_publishing_an_alert(monk
     assert f"Score: {result['anomalyScore']}" in logs
     assert f"Flagged: {result['flagged']}" in logs
     assert "Mode: shadow" in logs
-    consumer.publish.assert_not_called()
+    # The shadow consumer publishes the experimental prediction (never an alert/rule topic).
+    consumer.publish.assert_called_once()
+    assert consumer.publish.call_args.args[0] == mqtt_inference.PREDICTIONS_TOPIC
+    published = json.loads(consumer.publish.call_args.args[1])
+    assert published["clinicalAlert"] is False
+    assert published["mode"] == "shadow"
+    assert published["isAnomaly"] == result["flagged"]
 
 
 def test_slow_inference_times_out_and_rule_detection_continues(monkeypatch, capsys):
@@ -199,3 +205,32 @@ def test_reassignment_within_a_boot_isolates_windows_by_assignment(monkeypatch):
     # The two patients are tracked in separate windows keyed by boot + assignment.
     assert (DEVICE, "boot:boot-a|asg:a1_AAA") in mqtt_inference.buffers
     assert (DEVICE, "boot:boot-a|asg:a1_BBB") in mqtt_inference.buffers
+
+
+def test_published_prediction_carries_assignment_and_provenance(monkeypatch):
+    monkeypatch.setattr(mqtt_inference.requests, "post",
+                        lambda url, *, json, timeout: Mock(
+                            raise_for_status=lambda: None,
+                            json=lambda: {"anomalyScore": 0.2, "threshold": 0.1, "flagged": True,
+                                          "mode": "shadow", "modelChecksum": "abc123"}))
+    consumer = Mock()
+    topic = f"smartcare/v1/persisted/{DEVICE}"
+    for index in range(mqtt_inference.WINDOW_SIZE):
+        mqtt_inference.on_message(consumer, None, message(v1_persisted(index, assignmentId="a1_XYZ"), topic))
+    consumer.publish.assert_called_once()
+    assert consumer.publish.call_args.args[0] == mqtt_inference.PREDICTIONS_TOPIC
+    pred = json.loads(consumer.publish.call_args.args[1])
+    assert pred["deviceId"] == DEVICE
+    assert pred["assignmentId"] == "a1_XYZ"
+    assert pred["isAnomaly"] is True
+    assert pred["clinicalAlert"] is False
+    assert pred["mode"] == "shadow"
+    assert pred["modelChecksum"] == "abc123"
+    assert pred["windowSize"] == mqtt_inference.WINDOW_SIZE
+    assert pred["predictionId"].startswith("p1_")
+
+
+def test_prediction_id_is_deterministic_and_window_specific():
+    assert mqtt_inference._prediction_id("d", "o", 5) == mqtt_inference._prediction_id("d", "o", 5)
+    assert mqtt_inference._prediction_id("d", "o", 5) != mqtt_inference._prediction_id("d", "o", 6)
+    assert mqtt_inference._prediction_id("d", "a", 5) != mqtt_inference._prediction_id("d", "b", 5)

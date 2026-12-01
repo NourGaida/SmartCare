@@ -159,6 +159,7 @@ def predict(request: PredictionRequest):
     return {
         "deviceId": request.deviceId,
         "model": "IsolationForest",
+        "modelChecksum": model_checksum,
         "anomalyScore": score,
         "threshold": threshold,
         "flagged": flagged,

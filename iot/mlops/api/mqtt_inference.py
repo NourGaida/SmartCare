@@ -8,6 +8,8 @@ measurements that passed Java validation and were stored. The legacy prototype s
 the offline demo.
 """
 
+import base64
+import hashlib
 import json
 import os
 from collections import defaultdict, deque
@@ -21,6 +23,9 @@ PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USERNAME = os.getenv("MQTT_USERNAME") or None
 MQTT_PASSWORD = os.getenv("MQTT_PASSWORD") or None
 TOPIC = os.getenv("SMARTCARE_ML_INPUT_TOPIC", "smartcare/v1/persisted/+")
+# Experimental predictions are published here for WildFly to persist; the broker ACL lets
+# this worker write ONLY this topic, so an ML score can never become a clinical alert.
+PREDICTIONS_TOPIC = os.getenv("SMARTCARE_ML_OUTPUT_TOPIC", "smartcare/v1/ml/predictions")
 API_URL = os.getenv("SMARTCARE_ML_API_URL", "http://127.0.0.1:8001/predict")
 REQUEST_TIMEOUT_SECONDS = 10
 
@@ -65,6 +70,7 @@ def normalise(data):
         return {
             "deviceId": data["deviceId"],
             "windowOwner": owner,
+            "assignmentId": assignment,
             "timestamp": data["acquiredAtUtc"],
             "valid": data.get("quality") == "good",
             "heartRate": data.get("heartRate"),
@@ -73,10 +79,44 @@ def normalise(data):
     return {
         "deviceId": data["deviceId"],
         "windowOwner": data["patientId"],
+        "assignmentId": None,
         "timestamp": data["timestamp"],
         "valid": data.get("valid") is True and data.get("quality") == "GOOD",
         "heartRate": data.get("heartRate"),
         "spo2": data.get("spo2"),
+    }
+
+
+def _prediction_id(device_id, window_owner, window_end):
+    # Deterministic and opaque: the same completed window always yields the same id, so
+    # a redelivered window deduplicates on the persistence side (unique predictionId).
+    raw = f"{device_id}|{window_owner}|{window_end}".encode("utf-8")
+    return "p1_" + base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).decode("ascii")[:22]
+
+
+def build_prediction(device_id, data, window, result):
+    """Experimental prediction for smartcare/v1/ml/predictions.
+
+    clinicalAlert is hard-coded False: ML output is shadow-mode only and must never become
+    a clinical alert, whatever the inference service returns.
+    """
+    window_start = window[0]["timestampSeconds"]
+    window_end = window[-1]["timestampSeconds"]
+    return {
+        "schemaVersion": 1,
+        "predictionId": _prediction_id(device_id, data["windowOwner"], window_end),
+        "deviceId": device_id,
+        "assignmentId": data.get("assignmentId"),
+        "windowStart": window_start,
+        "windowEnd": window_end,
+        "windowSize": len(window),
+        "anomalyScore": result["anomalyScore"],
+        "threshold": result.get("threshold"),
+        "isAnomaly": bool(result.get("flagged")),
+        "modelChecksum": result.get("modelChecksum"),
+        "mode": result.get("mode", "shadow"),
+        "clinicalAlert": False,
+        "createdAt": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -147,6 +187,16 @@ def on_message(client, userdata, msg):
         print("Flagged:", result["flagged"])
         print("Mode:", result["mode"])
         print("---------------------\n")
+
+        # Publish the experimental prediction for WildFly to persist. Guarded so the
+        # handlers stay unit-testable without a broker (client is None in tests).
+        if client is not None:
+            prediction = build_prediction(device_id, data, buffer, result)
+            try:
+                client.publish(PREDICTIONS_TOPIC, json.dumps(prediction), qos=1)
+                print("Published experimental prediction:", prediction["predictionId"])
+            except Exception as exc:  # noqa: BLE001 - publishing must never break scoring
+                print("Prediction publish failed:", exc)
 
     except (ValueError, KeyError, TypeError) as exc:
         print("Invalid MQTT message:", exc)

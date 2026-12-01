@@ -41,7 +41,7 @@ def test_model_info_declares_no_clinical_validation():
         assert client.get("/model-info").json()["clinicalValidation"] is False
 
 
-def test_shadow_consumer_never_publishes_anything(monkeypatch):
+def test_shadow_consumer_only_publishes_experimental_predictions(monkeypatch):
     mqtt_inference.buffers.clear()
     monkeypatch.setattr(
         mqtt_inference.requests, "post",
@@ -59,8 +59,13 @@ def test_shadow_consumer_never_publishes_anything(monkeypatch):
         msg = SimpleNamespace(topic=f"smartcare/v1/persisted/{DEVICE}",
                               payload=json.dumps(payload).encode())
         mqtt_inference.on_message(consumer, None, msg)
-    # Even a flagged score must never be published anywhere by the shadow consumer.
-    consumer.publish.assert_not_called()
+    # A flagged score is published ONLY as an experimental prediction, with clinicalAlert
+    # false, and never to a raw/persisted/rule-event topic.
+    for call in consumer.publish.call_args_list:
+        topic, raw = call.args[0], call.args[1]
+        assert topic == mqtt_inference.PREDICTIONS_TOPIC
+        assert json.loads(raw)["clinicalAlert"] is False
+    assert consumer.publish.call_count >= 1
     mqtt_inference.buffers.clear()
 
 
