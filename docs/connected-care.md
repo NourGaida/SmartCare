@@ -1,8 +1,20 @@
 # SmartCare connecté sur Windows
 
-Les deux portails utilisent le WAR SmartCare et la base MongoDB locale. Le
-profil ci-dessous utilise WildFly sur 8085, un broker sur 1885 et Node-RED sur
-1886. Il peut tourner à côté du profil HTTPS sur 8080.
+Ce profil fait tourner localement la pile à deux WAR et la base MongoDB locale.
+Il utilise WildFly sur 8085 (administration sur 9995) et Mosquitto sur 1885.
+Il peut tourner à côté du profil HTTPS sur 8080.
+
+| Composant | Rôle |
+| --- | --- |
+| `iam-1.0.war` sur `/iam` | Inscription, connexion et sessions |
+| `api-1.0.war` sur `/smartcare` | Les deux portails, l'API de soins et la réception MQTT : il valide chaque mesure publiée sur `smartcare/v1/raw/{deviceId}` et l'enregistre dans MongoDB |
+| `core-1.0.jar` | Bibliothèque passive incluse dans les deux WAR |
+| Mosquitto (`iot/broker/compose.connected.yml`) | Broker local sur `127.0.0.1:1885` |
+| `iot/detection/mqtt_detector.py` | Détecteur de règles, lancé par le script |
+
+Les deux WAR sont déployés séparément dans le même WildFly. L'API vérifie chaque
+session auprès de l'IAM avec un jeton de service `SMARTCARE_SERVICE_TOKEN` que
+le script génère à chaque lancement.
 
 ## Initialiser et lancer
 
@@ -25,8 +37,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-local-care.p
 ```
 
 Adapter les chemins JDK et WildFly à la machine. Utiliser `-Maven mvn` si Maven
-est sur le PATH. Le lancement vérifie la disponibilité de MongoDB, du WAR, de
-l'ingestion et du détecteur. Quand 8085 est déjà occupé par ce profil, ouvrir
+est sur le PATH. Le lancement construit et déploie `iam-1.0.war` et
+`api-1.0.war`, puis vérifie MongoDB, l'IAM (`/iam/api/health/ready`), la base
+vue par l'API (`/smartcare/api/health/database`), la connexion MQTT de l'API
+(`/smartcare/api/health/ingestion`) et l'abonnement du détecteur. Quand 8085 est déjà occupé par ce profil, ouvrir
 les URL ci-dessous. Les journaux WildFly et Python sont sous
 `target/wildfly-connected/`.
 
@@ -65,11 +79,11 @@ Les historiques d'initialisation sont des données générées pour les essais.
 Le champ `source: "simulated"` identifie leur provenance et
 `seedDataset: "connected-fixture-v1"` distingue les lots insérés de la
 simulation lancée dans le portail. Celle-ci exécute `iot/simulator/simulator.py`
-avec un `bootId` propre à l'exécution. Elle publie sur MQTT. Node-RED valide les
-messages et WildFly les enregistre avec le propriétaire de l'appareil. WildFly
-notifie ensuite le détecteur Python via le topic `smartcare/v1/persisted/+`.
-Le détecteur publie ses événements et WildFly enregistre les alertes confirmées
-dans MongoDB. L'écran de simulation lit chaque seconde les mesures enregistrées
+avec un `bootId` propre à l'exécution. Elle publie sur `smartcare/v1/raw/{deviceId}`.
+`api-1.0.war` valide les messages et les enregistre avec le propriétaire de
+l'appareil, puis notifie le détecteur Python via le topic
+`smartcare/v1/persisted/+`. Le détecteur publie ses événements et `api-1.0.war`
+enregistre les alertes confirmées dans MongoDB. L'écran de simulation lit chaque seconde les mesures enregistrées
 pour l'exécution choisie. Les valeurs et les règles servent à l'essai du logiciel.
 
 Le suivi d'une exécution, ses mesures, les alertes et leurs acquittements restent
@@ -127,8 +141,8 @@ $env:JAVA_HOME = $jdk
 & $maven -f .\middleware\pom.xml verify
 ```
 
-Pour relancer le test HTTP avec WildFly, MongoDB, MQTT, Node-RED et le détecteur
-démarrés, lire le mot de passe depuis le fichier local. Le test crée un compte
+Pour relancer le test HTTP avec WildFly (les deux WAR), MongoDB, Mosquitto et le
+détecteur démarrés, lire le mot de passe depuis le fichier local. Le test crée un compte
 patient distinct et conserve les mesures et l'alerte de son scénario dans la base.
 
 ```powershell
