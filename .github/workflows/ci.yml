@@ -322,7 +322,10 @@ jobs:
           echo "patient sees $rows measurement(s)"; [ "$rows" -gt 0 ]
           c -f "$base/smartcare/api/health/ingestion" | tee ingestion.json
           test "$(json '["connected"]' < ingestion.json)" = True
-          docker logs smartcare-detector 2>&1 | grep -q 'Subscribed to smartcare/v1/persisted/+'
+          # Capture first: under pipefail, "producer | grep -q" fails at random when grep exits
+          # on the first match and the producer is still writing (broken pipe).
+          docker logs smartcare-detector > detector.log 2>&1
+          grep -q 'Subscribed to smartcare/v1/persisted/+' detector.log
 
           echo "anonymous broker access is refused"
           if docker exec smartcare-mosquitto mosquitto_pub -h 127.0.0.1 -t smartcare/v1/raw/sc-ci-001 -m x -q 1; then
@@ -341,13 +344,22 @@ jobs:
           h http://localhost/smartcare/frontends/frontoffice/ | tee http.txt
           grep -qE '^HTTP/[0-9.]+ 30[1278]' http.txt
           grep -qi '^location: https://localhost/smartcare/frontends/frontoffice/' http.txt
+          # Every response is captured to a file before grep reads it: under pipefail,
+          # "producer | grep -q" fails at random when grep exits on the first match while the
+          # producer is still writing ("tr: write error: Broken pipe").
           for path in / /smartcare/frontends/frontoffice/ /smartcare/api/patients /iam/api/session /missing; do
-            h "https://localhost$path" | grep -qi '^strict-transport-security: max-age=' || { echo "::error::no HSTS on $path"; exit 1; }
+            h "https://localhost$path" > hsts.txt
+            grep -qi '^strict-transport-security: max-age=' hsts.txt || { echo "::error::no HSTS on $path"; exit 1; }
           done
-          h https://localhost/ | grep -qi '^location: /smartcare/frontends/frontoffice/'
-          h -X POST https://localhost/iam/api/internal/sessions/introspect | grep -qE '^HTTP/[0-9.]+ 404'
-          echo | openssl s_client -connect localhost:443 -tls1_3 2>/dev/null | grep -q 'TLSv1.3'
-          if echo | openssl s_client -connect localhost:443 -tls1_1 2>/dev/null | grep -q 'Cipher is'; then
+          h https://localhost/ > root.txt
+          grep -qi '^location: /smartcare/frontends/frontoffice/' root.txt
+          h -X POST https://localhost/iam/api/internal/sessions/introspect > introspect.txt
+          grep -qE '^HTTP/[0-9.]+ 404' introspect.txt
+          echo | openssl s_client -connect localhost:443 -tls1_3 > tls13.txt 2>/dev/null
+          grep -q 'TLSv1.3' tls13.txt
+          # Accepted means: openssl completes the handshake AND reports a cipher (as before).
+          # A refused handshake exits non-zero and may still print "Cipher is (NONE)".
+          if echo | openssl s_client -connect localhost:443 -tls1_1 > tls11.txt 2>/dev/null && grep -q 'Cipher is' tls11.txt; then
             echo "::error::TLS 1.1 accepted"; exit 1
           fi
 
@@ -363,7 +375,8 @@ jobs:
             echo "::error::a broken release was accepted"; exit 1
           fi
           test "$(basename "$(readlink -f "$SMARTCARE_DATA_DIR/releases/current")")" = "$GITHUB_SHA"
-          curl -fsS --insecure --noproxy '*' https://localhost/smartcare/api/health | grep -q '"status":"ok"'
+          curl -fsS --insecure --noproxy '*' https://localhost/smartcare/api/health > health.json
+          grep -q '"status":"ok"' health.json
           grep -q "rollback-from=0000000000000000000000000000000000000000 restored=$GITHUB_SHA" "$SMARTCARE_DATA_DIR/releases/history.log"
 
       - name: Container logs
