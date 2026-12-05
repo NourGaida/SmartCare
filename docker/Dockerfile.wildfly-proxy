@@ -1,4 +1,4 @@
-FROM quay.io/wildfly/wildfly:42.0.0.Final-jdk25
+FROM quay.io/wildfly/wildfly:42.0.1.Final-jdk25
 
 COPY --chown=jboss:root scripts/wildfly-proxy.cli /opt/jboss/wildfly/bin/wildfly-proxy.cli
 COPY --chown=jboss:root scripts/wildfly-entrypoint.sh /opt/jboss/wildfly/bin/smartcare-entrypoint.sh

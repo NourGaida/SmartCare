@@ -326,7 +326,7 @@ py -3.12 -m venv .venv-simulator
 .\.venv-simulator\Scripts\python.exe -m pip install -r iot/simulator/requirements.txt
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\init-local-care.ps1
 
-$wildfly = 'C:\path\to\wildfly-42.0.0.Final'
+$wildfly = 'C:\path\to\wildfly-42.0.1.Final'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-local-care.ps1 -WildFlyHome $wildfly -JavaHome $env:JAVA_HOME -Maven mvn
 ```
 

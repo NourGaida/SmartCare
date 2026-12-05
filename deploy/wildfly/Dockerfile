@@ -1,7 +1,7 @@
 # SmartCare WildFly image: native HTTPS (Undertow + Elytron), HSTS and security headers,
 # HTTP->HTTPS redirect, ACME challenge path and a private IAM introspection path.
 # Build from the repository root:  docker build -f deploy/wildfly/Dockerfile .
-ARG WILDFLY_IMAGE=quay.io/wildfly/wildfly:42.0.0.Final-jdk25
+ARG WILDFLY_IMAGE=quay.io/wildfly/wildfly:42.0.1.Final-jdk25
 FROM ${WILDFLY_IMAGE}
 
 USER root

@@ -18,7 +18,7 @@ if (-not (Test-Path .\.venv-simulator\Scripts\python.exe)) {
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\init-local-care.ps1
 
 $jdk = 'C:\Program Files\Eclipse Adoptium\jdk-25.0.5.8-hotspot'
-$wildfly = "$env:USERPROFILE\Tools\wildfly-42.0.0.Final"
+$wildfly = "$env:USERPROFILE\Tools\wildfly-42.0.1.Final"
 $maven = (Get-ChildItem "$env:USERPROFILE\.m2\wrapper\dists\apache-maven-3.9.12" -Recurse -Filter mvn.cmd |
     Select-Object -First 1).FullName
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-local-care.ps1 -WildFlyHome $wildfly -JavaHome $jdk -Maven $maven
