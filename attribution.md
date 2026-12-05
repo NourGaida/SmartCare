@@ -37,7 +37,7 @@ Ce document est un livrable obligatoire, mis à jour à chaque sprint. Il prése
 
 | Tâche | Outil / modèle | Prompt ou résumé | Contribution de l’IA | Vérification humaine |
 | --- | --- | --- | --- | --- |
-| Audit du dépôt et rédaction des prompts TASK 00 à TASK 03 | Claude (claude.ai) · Opus 5.5 | **résumé**. Auditer l'état de `main`, des branches et de la CI/CD, puis rédiger les prompts des tâches TASK 00 à TASK 03. | Audit du dépôt et rédaction des prompts de tâches. | à confirmer par l’équipe |
+| Audit du dépôt et rédaction des prompts TASK 00 à TASK 04 | Claude (claude.ai) · Opus 5.5 | **résumé**. Auditer l'état de `main`, des branches et de la CI/CD, puis rédiger les prompts des tâches TASK 00 à TASK 04. | Audit du dépôt et rédaction des prompts de tâches. | à confirmer par l’équipe |
 | Exécution de TASK 00 et TASK 01 | Claude Code · Opus 5.5 | [Prompt TASK 00](docs/prompts/2026-12-claude-code-rules.md) · prompt TASK 01 archivé dans `docs/prompts/2026-12-integrate-production-mlops.md` | Ajout de `CLAUDE.md` ; intégration de `feat/production-mlops-integration` dans `main` avec résolution des conflits ; remplacement de l'octet NUL de `AssignmentId.java` ; job CI `python` ; mise à jour du README pour l'architecture à deux WAR ; passage à WildFly 42.0.1.Final. | à confirmer par l’équipe |
 | Migration WildFly deux WAR (PR #13 à #16) et branche `feat/production-mlops-integration` | outil IA à préciser par Nour Gaïda et Nour Shili | à préciser | à préciser | à confirmer par l’équipe |
 
