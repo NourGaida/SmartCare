@@ -1,0 +1,15 @@
+﻿Date: 2026-12-05T14:59:44.0193123+01:00
+
+C6. Build the detector image, then the wildfly image, on 42.0.1.Final: CI-ONLY.
+    Not run locally: Docker Desktop was stopped and about 380-560 MB of 8 GB RAM was free; starting its VM and two image builds would exceed this i3 laptop's budget (CLAUDE.md section 1).
+    In CI: the deploy-config job builds deploy/wildfly/Dockerfile with WILDFLY_IMAGE from deploy/versions.env (42.0.1.Final-jdk25);
+    release-smoke runs 'docker compose up -d --build wildfly mongodb mosquitto detector', which builds the detector image.
+    Locally verified instead: the 42.0.1.Final-jdk25 tag exists (b7-wildfly-42.0.1-manifest.txt) and the detector's input file iot/mlops/requirements-test.txt exists (c-static-acceptance.txt).
+
+C7. actionlint on both workflows: UNVERIFIED (actionlint is not installed on this laptop).
+    Partial substitute run instead: both workflows parse as YAML (PyYAML 6.0.3) and every 'needs' refers to an existing job:
+
+.github/workflows/ci.yml: parsed OK; jobs = java, frontend, simulator, python, deploy-config, release-smoke; triggers = ['push', 'pull_request', 'workflow_dispatch']
+.github/workflows/deploy.yml: parsed OK; jobs = deploy; triggers = {'workflow_run': {'workflows': ['SmartCare CI'], 'types': ['completed'], 'branches': ['main']}}
+needs: every referenced job exists
+Exit code: 0

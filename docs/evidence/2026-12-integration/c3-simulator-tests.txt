@@ -1,0 +1,75 @@
+﻿Command: python -m unittest iot.simulator.tests.test_simulator -v
+Date: 2026-12-05T14:49:42.4352570+01:00
+Python: Python 3.13.5 (CI uses 3.12)
+python : test_cli_options_are_forwarded (iot.simulator.tests.test_simulator.CliTests.test_cli_options_are_forwarded) 
+... ok
+Au caractère Ligne:1 : 461
++ ... n"; $body = python -m unittest iot.simulator.tests.test_simulator -v  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_cli_option...rwarded) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+test_defaults (iot.simulator.tests.test_simulator.CliTests.test_defaults) ... ok
+test_invalid_arguments_are_rejected (iot.simulator.tests.test_simulator.CliTests.test_invalid_arguments_are_rejected) 
+... ok
+test_runtime_failure_returns_nonzero_exit_code 
+(iot.simulator.tests.test_simulator.CliTests.test_runtime_failure_returns_nonzero_exit_code) ... ok
+test_callback_timeout_is_bounded_and_cleared_for_reconnect 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_callback_timeout_is_bounded_and_cleared_for_reconnect) ... 
+ok
+test_connection_lost_immediately_after_ack 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_connection_lost_immediately_after_ack) ... ok
+test_initial_connect_return_code_is_checked 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_initial_connect_return_code_is_checked) ... ok
+test_loop_stops_even_when_disconnect_raises 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_loop_stops_even_when_disconnect_raises) ... ok
+test_missing_puback_is_an_error 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_missing_puback_is_an_error) ... ok
+test_network_loop_return_code_is_checked 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_network_loop_return_code_is_checked) ... ok
+test_publish_error_does_not_wait 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_publish_error_does_not_wait) ... ok
+test_qos1_checks_result_waits_with_timeout_and_checks_ack 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_qos1_checks_result_waits_with_timeout_and_checks_ack) ... 
+ok
+test_real_transport_cleanup_after_connect_or_publish_failure 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_real_transport_cleanup_after_connect_or_publish_failure) 
+... ok
+test_rejected_connack (iot.simulator.tests.test_simulator.MqttTransportTests.test_rejected_connack) ... ok
+test_successful_connection_waits_for_callback 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_successful_connection_waits_for_callback) ... ok
+test_version2_unique_client_ids_and_no_automatic_reconnect 
+(iot.simulator.tests.test_simulator.MqttTransportTests.test_version2_unique_client_ids_and_no_automatic_reconnect) ... 
+ok
+test_all_preserves_message_shape_topic_device_and_boot 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_all_preserves_message_shape_topic_device_and_boot) ... ok
+test_cleanup_on_connect_publish_reconnect_errors_and_interrupt 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_cleanup_on_connect_publish_reconnect_errors_and_interrupt) ... 
+ok
+test_disconnect_closes_waits_35_seconds_and_reconnects 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_disconnect_closes_waits_35_seconds_and_reconnects) ... ok
+test_duplicates_have_exactly_identical_serialized_payloads 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_duplicates_have_exactly_identical_serialized_payloads) ... ok
+test_each_scenario_is_reproducible_with_same_seed 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_each_scenario_is_reproducible_with_same_seed) ... ok
+test_invalid_null_values_and_reason_surrounded_by_normal_readings 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_invalid_null_values_and_reason_surrounded_by_normal_readings) 
+... ok
+test_missing_slots_skip_sequences_and_timestamps_while_connected 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_missing_slots_skip_sequences_and_timestamps_while_connected) 
+... ok
+test_normal_values_variations_and_one_second_cadence 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_normal_values_variations_and_one_second_cadence) ... ok
+test_publication_time_does_not_accumulate_into_cadence 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_publication_time_does_not_accumulate_into_cadence) ... ok
+test_single_isolated_spike_with_normal_recovery 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_single_isolated_spike_with_normal_recovery) ... ok
+test_twelve_consecutive_abnormal_readings_with_recovery 
+(iot.simulator.tests.test_simulator.ScenarioTests.test_twelve_consecutive_abnormal_readings_with_recovery) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 0.032s
+
+OK
+
+Exit code: 0

@@ -1,0 +1,82 @@
+﻿Command: docker manifest inspect quay.io/wildfly/wildfly:42.0.1.Final-jdk25
+Date: 2026-12-05T14:51:22.8790647+01:00
+{
+   "schemaVersion": 2,
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "manifests": [
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 2009,
+         "digest": "sha256:cc6d23ac1f31b34deed40f509fe241aaf9d68c25cac502d4c0699daf8115936a",
+         "platform": {
+            "architecture": "amd64",
+            "os": "linux"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 2009,
+         "digest": "sha256:9c22b6c8cc60e75031e56629ce61672e2af9d7a3876111413e10347d20fbadf2",
+         "platform": {
+            "architecture": "arm64",
+            "os": "linux"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 2009,
+         "digest": "sha256:6e1bf2f2ffae3a649b32cca85a431af033363759e5b2e06423fd3ffc0b1ed296",
+         "platform": {
+            "architecture": "s390x",
+            "os": "linux"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 2009,
+         "digest": "sha256:83e54932fe41ad5ec422ae0bdccd9865b104a3462b2c02f04a918347093e73b5",
+         "platform": {
+            "architecture": "ppc64le",
+            "os": "linux"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 838,
+         "digest": "sha256:ff59a25dc118dfd533dcaf515d0edd15b2e8c9ceaff1d7c1e0a8ee9f1116c0bd",
+         "platform": {
+            "architecture": "unknown",
+            "os": "unknown"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 838,
+         "digest": "sha256:0250aca30147e994f936a382aa47d6bca32201f9d20866312982e24e5e592e6b",
+         "platform": {
+            "architecture": "unknown",
+            "os": "unknown"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 838,
+         "digest": "sha256:0cc0fa2661d79e7a6b576744777947cb2645581683a04c532c4d0e0fff596131",
+         "platform": {
+            "architecture": "unknown",
+            "os": "unknown"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 838,
+         "digest": "sha256:abd63872c49e28761818a7b4307fd4f1b92ac2b9cec8387d044ea090ca521a05",
+         "platform": {
+            "architecture": "unknown",
+            "os": "unknown"
+         }
+      }
+   ]
+}
+
+Exit code: 0

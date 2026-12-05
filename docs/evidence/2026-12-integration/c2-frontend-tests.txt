@@ -1,0 +1,591 @@
+﻿Command: node --test frontends/tests/*.test.mjs
+Date: 2026-12-05T14:49:17.2295204+01:00
+Node: v22.17.0
+TAP version 13
+# Subtest: DEMO history: patient changes the client identifier
+ok 1 - DEMO history: patient changes the client identifier
+  ---
+  duration_ms: 8.4285
+  type: 'test'
+  ...
+# Subtest: DEMO history: professional requests an unassigned patient
+ok 2 - DEMO history: professional requests an unassigned patient
+  ---
+  duration_ms: 2.9369
+  type: 'test'
+  ...
+# Subtest: DEMO history: administrator requests health data
+ok 3 - DEMO history: administrator requests health data
+  ---
+  duration_ms: 0.401
+  type: 'test'
+  ...
+# Subtest: DEMO history: patient requests own data
+ok 4 - DEMO history: patient requests own data
+  ---
+  duration_ms: 0.264
+  type: 'test'
+  ...
+# Subtest: DEMO history: professional requests assigned patient
+ok 5 - DEMO history: professional requests assigned patient
+  ---
+  duration_ms: 0.8762
+  type: 'test'
+  ...
+# Subtest: DEMO csv: patient changes the client identifier
+ok 6 - DEMO csv: patient changes the client identifier
+  ---
+  duration_ms: 1.0834
+  type: 'test'
+  ...
+# Subtest: DEMO csv: professional requests an unassigned patient
+ok 7 - DEMO csv: professional requests an unassigned patient
+  ---
+  duration_ms: 0.5213
+  type: 'test'
+  ...
+# Subtest: DEMO csv: administrator requests health data
+ok 8 - DEMO csv: administrator requests health data
+  ---
+  duration_ms: 0.5944
+  type: 'test'
+  ...
+# Subtest: DEMO csv: patient requests own data
+ok 9 - DEMO csv: patient requests own data
+  ---
+  duration_ms: 3.552
+  type: 'test'
+  ...
+# Subtest: DEMO csv: professional requests assigned patient
+ok 10 - DEMO csv: professional requests assigned patient
+  ---
+  duration_ms: 1.2864
+  type: 'test'
+  ...
+# Subtest: DEMO live: patient changes the client identifier
+ok 11 - DEMO live: patient changes the client identifier
+  ---
+  duration_ms: 0.8634
+  type: 'test'
+  ...
+# Subtest: DEMO live: professional requests an unassigned patient
+ok 12 - DEMO live: professional requests an unassigned patient
+  ---
+  duration_ms: 0.4851
+  type: 'test'
+  ...
+# Subtest: DEMO live: administrator requests health data
+ok 13 - DEMO live: administrator requests health data
+  ---
+  duration_ms: 0.3016
+  type: 'test'
+  ...
+# Subtest: DEMO live: patient requests own data
+ok 14 - DEMO live: patient requests own data
+  ---
+  duration_ms: 0.2554
+  type: 'test'
+  ...
+# Subtest: DEMO live: professional requests assigned patient
+ok 15 - DEMO live: professional requests assigned patient
+  ---
+  duration_ms: 0.4775
+  type: 'test'
+  ...
+# Subtest: DEMO explicit unsubscribe stops live updates
+ok 16 - DEMO explicit unsubscribe stops live updates
+  ---
+  duration_ms: 0.3961
+  type: 'test'
+  ...
+# Subtest: offline notice distinguishes static demo from unavailable server health data and recovers
+ok 17 - offline notice distinguishes static demo from unavailable server health data and recovers
+  ---
+  duration_ms: 0.707
+  type: 'test'
+  ...
+# Subtest: patient registration sends only the user fields and reports conflicts
+ok 18 - patient registration sends only the user fields and reports conflicts
+  ---
+  duration_ms: 58.0128
+  type: 'test'
+  ...
+# Subtest: care API uses same-origin no-store, CSRF for mutations and empty lists as data
+ok 19 - care API uses same-origin no-store, CSRF for mutations and empty lists as data
+  ---
+  duration_ms: 2.4159
+  type: 'test'
+  ...
+# Subtest: a lost session is distinguished from a retryable outage or invalid JSON envelope
+ok 20 - a lost session is distinguished from a retryable outage or invalid JSON envelope
+  ---
+  duration_ms: 2.2711
+  type: 'test'
+  ...
+# Subtest: the simulation displays the selected eligible device and only plots returned measurements
+ok 21 - the simulation displays the selected eligible device and only plots returned measurements
+  ---
+  duration_ms: 41.7339
+  type: 'test'
+  ...
+# Subtest: a rule alert presents acknowledgment independently from resolution and hides patient mutation
+ok 22 - a rule alert presents acknowledgment independently from resolution and hides patient mutation
+  ---
+  duration_ms: 2.921
+  type: 'test'
+  ...
+# Subtest: patient scenario charts share second-level ticks and leave a gap for invalid samples
+ok 23 - patient scenario charts share second-level ticks and leave a gap for invalid samples
+  ---
+  duration_ms: 2.6382
+  type: 'test'
+  ...
+# Subtest: patient alert uses onset and keeps practitioner controls and notes out
+ok 24 - patient alert uses onset and keeps practitioner controls and notes out
+  ---
+  duration_ms: 0.9171
+  type: 'test'
+  ...
+# Subtest: live polling refreshes the view and stops when the user leaves
+ok 25 - live polling refreshes the view and stops when the user leaves
+  ---
+  duration_ms: 37.44
+  type: 'test'
+  ...
+# Subtest: server login confirms the cookie session and logout sends the server CSRF token
+ok 26 - server login confirms the cookie session and logout sends the server CSRF token
+  ---
+  duration_ms: 66.9767
+  type: 'test'
+  ...
+# Subtest: server login explains when the password is rejected or the browser loses the session
+ok 27 - server login explains when the password is rejected or the browser loses the session
+  ---
+  duration_ms: 2.0197
+  type: 'test'
+  ...
+# Subtest: server login does not open the wrong portal and closes the new session
+ok 28 - server login does not open the wrong portal and closes the new session
+  ---
+  duration_ms: 2.0978
+  type: 'test'
+  ...
+# Subtest: three explicit demo identities; fields, credentials and portal roles validated
+ok 29 - three explicit demo identities; fields, credentials and portal roles validated
+  ---
+  duration_ms: 1.6652
+  type: 'test'
+  ...
+# Subtest: professional has exactly three assigned patients and no unassigned alerts
+ok 30 - professional has exactly three assigned patients and no unassigned alerts
+  ---
+  duration_ms: 33.9999
+  type: 'test'
+  ...
+# Subtest: altered and unknown patient IDs fail before loading clinical fixtures
+ok 31 - altered and unknown patient IDs fail before loading clinical fixtures
+  ---
+  duration_ms: 2.255
+  type: 'test'
+  ...
+# Subtest: administrator cannot use any clinical API; clinical loader is never called
+ok 32 - administrator cannot use any clinical API; clinical loader is never called
+  ---
+  duration_ms: 1.9468
+  type: 'test'
+  ...
+# Subtest: professional cannot use administrative APIs or mutations
+ok 33 - professional cannot use administrative APIs or mutations
+  ---
+  duration_ms: 2.7679
+  type: 'test'
+  ...
+# Subtest: acknowledgement records actor, note and time, without resolving the episode
+ok 34 - acknowledgement records actor, note and time, without resolving the episode
+  ---
+  duration_ms: 8.2701
+  type: 'test'
+  ...
+# Subtest: acknowledgement rejects blank notes, oversized notes, repeats, resolved and unassigned alerts
+ok 35 - acknowledgement rejects blank notes, oversized notes, repeats, resolved and unassigned alerts
+  ---
+  duration_ms: 5.6528
+  type: 'test'
+  ...
+# Subtest: administrative fixtures and API responses contain no physiological or clinical fields
+ok 36 - administrative fixtures and API responses contain no physiological or clinical fields
+  ---
+  duration_ms: 37.275
+  type: 'test'
+  ...
+# Subtest: account creation, duplicate validation, role changes and activation are functional
+ok 37 - account creation, duplicate validation, role changes and activation are functional
+  ---
+  duration_ms: 1.4851
+  type: 'test'
+  ...
+# Subtest: patient assignment, duplicate handling and removal work in memory
+ok 38 - patient assignment, duplicate handling and removal work in memory
+  ---
+  duration_ms: 1.0108
+  type: 'test'
+  ...
+# Subtest: device registration, assignment and revocation work; IDs and duplicate assignments validated
+ok 39 - device registration, assignment and revocation work; IDs and duplicate assignments validated
+  ---
+  duration_ms: 1.274
+  type: 'test'
+  ...
+# Subtest: empty, error, loading, unavailable and available demonstration states recover
+ok 40 - empty, error, loading, unavailable and available demonstration states recover
+  ---
+  duration_ms: 3.9955
+  type: 'test'
+  ...
+# Subtest: history filters, pagination and CSV use the same selected readings
+ok 41 - history filters, pagination and CSV use the same selected readings
+  ---
+  duration_ms: 5.0597
+  type: 'test'
+  ...
+# Subtest: chart paths break for invalid readings and missing timestamps; stale boundary is 30 seconds
+ok 42 - chart paths break for invalid readings and missing timestamps; stale boundary is 30 seconds
+  ---
+  duration_ms: 0.3456
+  type: 'test'
+  ...
+# Subtest: patient session starts with invalid and missing samples and clears all data on logout
+ok 43 - patient session starts with invalid and missing samples and clears all data on logout
+  ---
+  duration_ms: 7.2197
+  type: 'test'
+  ...
+# Subtest: supervision logout revokes reads and mutations; a fresh session resets changes
+ok 44 - supervision logout revokes reads and mutations; a fresh session resets changes
+  ---
+  duration_ms: 10.8374
+  type: 'test'
+  ...
+# Subtest: a pending clinical load cannot return data after logout
+ok 45 - a pending clinical load cannot return data after logout
+  ---
+  duration_ms: 5.7274
+  type: 'test'
+  ...
+# Subtest: HTML escapes account names and acknowledgement notes
+ok 46 - HTML escapes account names and acknowledgement notes
+  ---
+  duration_ms: 7.8906
+  type: 'test'
+  ...
+# Subtest: patient search, state filters and empty views are functional
+ok 47 - patient search, state filters and empty views are functional
+  ---
+  duration_ms: 9.8946
+  type: 'test'
+  ...
+# Subtest: professional detail and alert list views render the selected data and pagination controls
+ok 48 - professional detail and alert list views render the selected data and pagination controls
+  ---
+  duration_ms: 12.1978
+  type: 'test'
+  ...
+# Subtest: both manifests, icons, HTML/CSS references and module imports resolve to static files
+ok 49 - both manifests, icons, HTML/CSS references and module imports resolve to static files
+  ---
+  duration_ms: 37.0139
+  type: 'test'
+  ...
+# Subtest: service workers cache distinct static resources, handle root offline and ignore API, query and non-GET requests
+ok 50 - service workers cache distinct static resources, handle root offline and ignore API, query and non-GET requests
+  ---
+  duration_ms: 24.0034
+  type: 'test'
+  ...
+# Subtest: HTTPS portals cache the connected entry modules and local fonts at their requested URLs
+ok 51 - HTTPS portals cache the connected entry modules and local fonts at their requested URLs
+  ---
+  duration_ms: 15.1799
+  type: 'test'
+  ...
+# Subtest: service workers never cache 404, redirects or non-200 responses
+ok 52 - service workers never cache 404, redirects or non-200 responses
+  ---
+  duration_ms: 15.2238
+  type: 'test'
+  ...
+# Subtest: production frontend does not persist sessions, readings or alerts in browser storage
+ok 53 - production frontend does not persist sessions, readings or alerts in browser storage
+  ---
+  duration_ms: 13.0698
+  type: 'test'
+  ...
+# Subtest: PWAs served by the API WAR send identity calls to the IAM WAR on the same origin
+ok 54 - PWAs served by the API WAR send identity calls to the IAM WAR on the same origin
+  ---
+  duration_ms: 1.7779
+  type: 'test'
+  ...
+# Subtest: the local Nginx profile resolves to /api/ and /iam/api/
+ok 55 - the local Nginx profile resolves to /api/ and /iam/api/
+  ---
+  duration_ms: 0.4153
+  type: 'test'
+  ...
+# Subtest: sign-in, session and sign-out hit the IAM context, never the care API
+ok 56 - sign-in, session and sign-out hit the IAM context, never the care API
+  ---
+  duration_ms: 45.8494
+  type: 'test'
+  ...
+# Subtest: no module still points identity calls at the care API
+ok 57 - no module still points identity calls at the care API
+  ---
+  duration_ms: 14.1253
+  type: 'test'
+  ...
+# Subtest: every Cache-Control location keeps the inherited security headers
+ok 58 - every Cache-Control location keeps the inherited security headers
+  ---
+  duration_ms: 2.6174
+  type: 'test'
+  ...
+# Subtest: nginx sends no-store for 404 and 5xx and keeps no-cache for sw.js
+ok 59 - nginx sends no-store for 404 and 5xx and keeps no-cache for sw.js
+  ---
+  duration_ms: 0.2785
+  type: 'test'
+  ...
+# Subtest: nginx rewrites /api/ to the WildFly /smartcare/api/ context
+ok 60 - nginx rewrites /api/ to the WildFly /smartcare/api/ context
+  ---
+  duration_ms: 0.2307
+  type: 'test'
+  ...
+# Subtest: global MIME table is complete and no location overrides types
+ok 61 - global MIME table is complete and no location overrides types
+  ---
+  duration_ms: 0.6444
+  type: 'test'
+  ...
+# Subtest: compose mounts the global MIME table and the security snippet uses always
+ok 62 - compose mounts the global MIME table and the security snippet uses always
+  ---
+  duration_ms: 0.492
+  type: 'test'
+  ...
+# Subtest: history GET uses the existing same-origin session cookie and never sends a client patient identifier
+ok 63 - history GET uses the existing same-origin session cookie and never sends a client patient identifier
+  ---
+  duration_ms: 54.9608
+  type: 'test'
+  ...
+# Subtest: the same example JSON is fetched for demo and explicitly labelled fictional
+ok 64 - the same example JSON is fetched for demo and explicitly labelled fictional
+  ---
+  duration_ms: 11.8726
+  type: 'test'
+  ...
+# Subtest: conversion sorts a shuffled response chronologically and preserves bpm, percent and invalid nulls
+ok 65 - conversion sorts a shuffled response chronologically and preserves bpm, percent and invalid nulls
+  ---
+  duration_ms: 1.8032
+  type: 'test'
+  ...
+# Subtest: both shared charts have chronological segments, units and gaps instead of interpolated invalid values
+ok 66 - both shared charts have chronological segments, units and gaps instead of interpolated invalid values
+  ---
+  duration_ms: 28.0561
+  type: 'test'
+  ...
+# Subtest: an empty server list is an empty history, never demo data: []
+ok 67 - an empty server list is an empty history, never demo data: []
+  ---
+  duration_ms: 1.0151
+  type: 'test'
+  ...
+# Subtest: an empty server list is an empty history, never demo data: {"measurements":[]}
+ok 68 - an empty server list is an empty history, never demo data: {"measurements":[]}
+  ---
+  duration_ms: 0.5426
+  type: 'test'
+  ...
+# Subtest: loading is visible while the request is pending, before the data is available
+ok 69 - loading is visible while the request is pending, before the data is available
+  ---
+  duration_ms: 0.6801
+  type: 'test'
+  ...
+# Subtest: HTTP 400 shows an unavailable state with retry and no fictional fallback
+ok 70 - HTTP 400 shows an unavailable state with retry and no fictional fallback
+  ---
+  duration_ms: 0.4286
+  type: 'test'
+  ...
+# Subtest: HTTP 403 shows an unavailable state with retry and no fictional fallback
+ok 71 - HTTP 403 shows an unavailable state with retry and no fictional fallback
+  ---
+  duration_ms: 0.5391
+  type: 'test'
+  ...
+# Subtest: HTTP 404 shows an unavailable state with retry and no fictional fallback
+ok 72 - HTTP 404 shows an unavailable state with retry and no fictional fallback
+  ---
+  duration_ms: 0.5623
+  type: 'test'
+  ...
+# Subtest: HTTP 500 shows an unavailable state with retry and no fictional fallback
+ok 73 - HTTP 500 shows an unavailable state with retry and no fictional fallback
+  ---
+  duration_ms: 0.7326
+  type: 'test'
+  ...
+# Subtest: HTTP 503 shows an unavailable state with retry and no fictional fallback
+ok 74 - HTTP 503 shows an unavailable state with retry and no fictional fallback
+  ---
+  duration_ms: 0.3025
+  type: 'test'
+  ...
+# Subtest: a network error can be retried successfully
+ok 75 - a network error can be retried successfully
+  ---
+  duration_ms: 0.7311
+  type: 'test'
+  ...
+# Subtest: server login/session contract is followed by history; a history 401 requests a return to login
+ok 76 - server login/session contract is followed by history; a history 401 requests a return to login
+  ---
+  duration_ms: 1.0184
+  type: 'test'
+  ...
+# Subtest: previous health data is cleared on reload and cannot survive an error
+ok 77 - previous health data is cleared on reload and cannot survive an error
+  ---
+  duration_ms: 0.4751
+  type: 'test'
+  ...
+# Subtest: logout aborts a pending request and prevents a late response from repopulating history
+ok 78 - logout aborts a pending request and prevents a late response from repopulating history
+  ---
+  duration_ms: 0.7405
+  type: 'test'
+  ...
+# Subtest: a stale 401 response cannot close a newer load/session
+ok 79 - a stale 401 response cannot close a newer load/session
+  ---
+  duration_ms: 2.1849
+  type: 'test'
+  ...
+# Subtest: invalid JSON and unsupported DTOs produce an error, never an empty or partially rendered history
+ok 80 - invalid JSON and unsupported DTOs produce an error, never an empty or partially rendered history
+  ---
+  duration_ms: 1.1146
+  type: 'test'
+  ...
+# Subtest: conversion rejects ambiguous dates, text values, missing valid numbers and unknown qualities
+ok 81 - conversion rejects ambiguous dates, text values, missing valid numbers and unknown qualities
+  ---
+  duration_ms: 0.4921
+  type: 'test'
+  ...
+# Subtest: filtered history and CSV remain consistent and retain chronological dates
+ok 82 - filtered history and CSV remain consistent and retain chronological dates
+  ---
+  duration_ms: 0.651
+  type: 'test'
+  ...
+# Subtest: history controller renders loading, the two charts and filtered rows from the real markup
+ok 83 - history controller renders loading, the two charts and filtered rows from the real markup
+  ---
+  duration_ms: 4.8571
+  type: 'test'
+  ...
+# Subtest: the actual Retry binding reloads an HTTP error and displays a returned empty list
+ok 84 - the actual Retry binding reloads an HTTP error and displays a returned empty list
+  ---
+  duration_ms: 1.2057
+  type: 'test'
+  ...
+# Subtest: history controller clears health content on expiry and removes retry handlers on disposal
+ok 85 - history controller clears health content on expiry and removes retry handlers on disposal
+  ---
+  duration_ms: 3.7847
+  type: 'test'
+  ...
+# Subtest: the server patient history mount refuses other roles before touching the DOM
+ok 86 - the server patient history mount refuses other roles before touching the DOM
+  ---
+  duration_ms: 0.4484
+  type: 'test'
+  ...
+# Subtest: the patient HTML has a dedicated entry that explicitly selects the patient portal
+ok 87 - the patient HTML has a dedicated entry that explicitly selects the patient portal
+  ---
+  duration_ms: 0.6331
+  type: 'test'
+  ...
+# Subtest: a restored patient session mounts History and never renders the supervision session card
+ok 88 - a restored patient session mounts History and never renders the supervision session card
+  ---
+  duration_ms: 1.3465
+  type: 'test'
+  ...
+# Subtest: a fresh patient login mounts History; expiry disposes it and returns to login
+ok 89 - a fresh patient login mounts History; expiry disposes it and returns to login
+  ---
+  duration_ms: 0.8006
+  type: 'test'
+  ...
+# Subtest: the administrator keeps a session screen without mounting either clinical workspace
+ok 90 - the administrator keeps a session screen without mounting either clinical workspace
+  ---
+  duration_ms: 0.34
+  type: 'test'
+  ...
+# Subtest: a restored professional session opens the assigned care workspace
+ok 91 - a restored professional session opens the assigned care workspace
+  ---
+  duration_ms: 0.3607
+  type: 'test'
+  ...
+# Subtest: legacy paths stay in server mode on any hostname
+ok 92 - legacy paths stay in server mode on any hostname
+  ---
+  duration_ms: 1.6909
+  type: 'test'
+  ...
+# Subtest: root-hosted apps on smartcare.local hosts are in server mode
+ok 93 - root-hosted apps on smartcare.local hosts are in server mode
+  ---
+  duration_ms: 0.5421
+  type: 'test'
+  ...
+# Subtest: other root-hosted origins are not silently switched to server mode
+ok 94 - other root-hosted origins are not silently switched to server mode
+  ---
+  duration_ms: 0.3259
+  type: 'test'
+  ...
+# Subtest: both portal entries call the single shared helper
+ok 95 - both portal entries call the single shared helper
+  ---
+  duration_ms: 2.2896
+  type: 'test'
+  ...
+# Subtest: static previews without a server show where to sign in
+ok 96 - static previews without a server show where to sign in
+  ---
+  duration_ms: 0.6673
+  type: 'test'
+  ...
+1..96
+# tests 96
+# suites 0
+# pass 96
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 754.4557
+
+Exit code: 0

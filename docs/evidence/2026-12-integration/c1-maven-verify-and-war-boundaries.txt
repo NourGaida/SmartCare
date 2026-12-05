@@ -1,0 +1,70 @@
+﻿Command: mvn --batch-mode --no-transfer-progress -f middleware/pom.xml clean verify
+Date: 2026-12-05T14:57:35.0652054+01:00
+JDK: Corretto 25.0.5 (JAVA_HOME set to the JDK 25 install for this command; the machine default is JDK 17)
+Maven: 3.10.0. MongoDB and Mosquitto were NOT running (Docker Desktop stopped, about 560 MB free RAM).
+
+== Test results per class ==
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.424 s -- in com.smartcare.core.persistence.MongoProviderTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.188 s -- in com.smartcare.core.security.IdentityJsonTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.029 s -- in com.smartcare.core.security.ServiceTokenTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Building jar: <REPO>\middleware\core\target\core-1.0.jar
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.497 s -- in com.smartcare.iam.auth.AuthServiceTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.155 s -- in com.smartcare.iam.auth.PasswordHasherTest
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.013 s -- in com.smartcare.iam.session.IdentityServiceTest
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.014 s -- in com.smartcare.iam.session.SessionServiceTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.013 s -- in com.smartcare.iam.session.SessionSettingsTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.248 s -- in com.smartcare.iam.web.IntrospectionResourceTest
+[INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Building war: <REPO>\middleware\iam\target\iam-1.0.war
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.380 s -- in com.smartcare.api.ConnectedCareResourceTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.224 s -- in com.smartcare.api.DatabaseHealthSourceTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.025 s -- in com.smartcare.api.ingestion.IngestionConfigTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.014 s -- in com.smartcare.api.ingestion.IngestionCountersTest
+[INFO] Tests run: 21, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.271 s -- in com.smartcare.api.ingestion.MeasurementMessageHandlerTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.519 s -- in com.smartcare.api.ingestion.MqttReceiverDownTest
+[WARNING] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1, Time elapsed: 0.012 s -- in com.smartcare.api.ingestion.MqttReceiverIntegrationTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.056 s -- in com.smartcare.api.ingestion.PersistedMessageTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.020 s -- in com.smartcare.api.ingestion.PredictionMessageHandlerTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.034 s -- in com.smartcare.api.ingestion.SequenceTrackerTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.030 s -- in com.smartcare.api.IngestionHealthSourceTest
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.009 s -- in com.smartcare.api.MyPredictionsResourceTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.025 s -- in com.smartcare.api.ownership.AssignmentIdTest
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.034 s -- in com.smartcare.api.PatientMeasurementsResourceTest
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.026 s -- in com.smartcare.api.persistence.MeasurementOwnershipRepositoryTest
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.018 s -- in com.smartcare.api.persistence.MeasurementRepositoryTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.021 s -- in com.smartcare.api.persistence.MeasurementTest
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.025 s -- in com.smartcare.api.persistence.MlPredictionRepositoryTest
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.013 s -- in com.smartcare.api.persistence.SchemaInitializerTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.513 s -- in com.smartcare.api.security.IamIntrospectionClientTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.090 s -- in com.smartcare.api.security.SecurityFilterTest
+[WARNING] Tests run: 65, Failures: 0, Errors: 0, Skipped: 1
+[INFO] Building war: <REPO>\middleware\api\target\api-1.0.war
+[INFO] BUILD SUCCESS
+[INFO] Total time:  01:02 min
+
+Summary: core 8/8, iam 11/11, api 64/65 passed (1 skipped), 0 failures, 0 errors.
+Classes reporting 0 tests abort in @BeforeAll because MongoDB is not reachable; MqttReceiverIntegrationTest is skipped because Mosquitto is not reachable.
+These 11 integration classes run only in the CI java job (CI-ONLY), which starts mongo:8.0.10 and eclipse-mosquitto:2.0.21 and fails on any skipped test.
+
+== WAR-boundary checks (PowerShell port of the CI step 'Check the two independent WARs and the shared core JAR'; same 16 assertions) ==
+PASS  exists and non-empty: core-1.0.jar
+PASS  exists and non-empty: api-1.0.war
+PASS  exists and non-empty: iam-1.0.war
+PASS  api WAR embeds WEB-INF/lib/core-1.0.jar
+PASS  iam WAR embeds WEB-INF/lib/core-1.0.jar
+PASS  api context root is /smartcare
+PASS  iam context root is /iam
+PASS  api WAR carries frontends/frontoffice/index.html
+PASS  api WAR carries frontends/backoffice/index.html
+PASS  api WAR carries the Paho MQTT client
+PASS  iam WAR has no PWAs
+PASS  iam WAR has no MQTT client
+PASS  no IAM classes in api WAR
+PASS  no API classes in iam WAR
+PASS  api WAR does not embed the IAM module
+PASS  core stays passive (no ingestion / SchemaInitializer)
+Failures: 0
+Exit code: 0
+
+Note: a first incremental 'mvn verify' (without clean) left a stale empty folder com/smartcare/ingestion/ from a 2026-11-24 build in core/target/classes, which the passive-core check rejects. A fresh CI checkout has no such folder; the clean build above has none.
