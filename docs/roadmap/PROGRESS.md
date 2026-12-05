@@ -17,7 +17,7 @@ One task per pull request, in the order below. Every task PR updates this file.
 
 | # | Task | Branch | Status | PR | Date | Note |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 01 Integrate MLOps branch, WildFly 42.0.1.Final, CI | `chore/integrate-production-mlops` | PR open, waiting for CI and team merge | pending | 2026-12-05 | Merge, NUL fix, Python CI job, README restored, WildFly 42.0.1; local checks pass, MongoDB/MQTT tests, image builds and release-smoke are CI-ONLY. |
+| 1 | 01 Integrate MLOps branch, WildFly 42.0.1.Final, CI | `chore/integrate-production-mlops` | PR open, waiting for CI and team merge | [#21](https://github.com/NourGaida/SmartCare/pull/21) | 2026-12-05 | Merge, NUL fix, Python CI job, README restored, WildFly 42.0.1; local checks pass, MongoDB/MQTT tests, image builds and release-smoke are CI-ONLY. |
 | 2 | 04 Bounded reads, authorization matrix, audit trail | `feat/bounded-reads-authz-audit` | not started | | | needs 01 merged |
 | 3 | 02 First production deploy, backups, runbook | `fix/cd-manual-dispatch` + server work | not started | | | needs 04 merged and the server inputs |
 | 4 | 03 Separate JVMs, one DB account per JVM | `feat/separate-jvms` | not started | | | needs 02 done |
