@@ -18,8 +18,12 @@ concurrency:
 
 jobs:
   deploy:
+    # CD stays off (job shown as skipped) until the repository variable CD_ENABLED is
+    # 'true'; TASK 02 sets it once the server is ready. It must be a repository
+    # variable: environment variables are not available when the job's `if` is evaluated.
     if: >-
       ${{
+        vars.CD_ENABLED == 'true' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' &&

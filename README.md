@@ -371,6 +371,8 @@ This produces `middleware/core/target/core-1.0.jar`, `middleware/iam/target/iam-
 
 CD needs the GitHub environment `production` with the secrets `AWS_HOST`, `AWS_SSH_PRIVATE_KEY` and `AWS_SSH_KNOWN_HOSTS` and the variables `AWS_USER` and `SMARTCARE_PUBLIC_HOST`.
 
+CD is switched off until the server is ready: the deploy job runs only when the **repository** variable `CD_ENABLED` is `true` (Settings → Secrets and variables → Actions → Variables). Until then every merge to `main` still runs CI, and the CD run shows the deploy job as skipped. It must be a repository variable, not a `production` environment variable, because GitHub evaluates the job's `if:` before it loads the environment. TASK 02 sets it.
+
 ### 5. Reproduce the offline ML pipeline
 
 The inference and test dependencies are pinned in [`iot/mlops/requirements-test.txt`](iot/mlops/requirements-test.txt). Training also needs MLflow, which is not pinned yet. Then run:
@@ -461,7 +463,7 @@ GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) runs six jobs on every pus
 | `deploy-config` | Deployment scripts, pinned image tags and the production Compose file |
 | `release-smoke` | Starts the production stack from the release bundle, runs a patient flow through IAM, API and MQTT, checks HTTPS and rolls back a broken release |
 
-The release bundle `smartcare-release-<sha>` contains `core-1.0.jar`, `api-1.0.war`, `iam-1.0.war`, `release.json` and `SHA256SUMS`. CD ([`deploy.yml`](.github/workflows/deploy.yml)) runs only after a successful CI run for a push to `main`.
+The release bundle `smartcare-release-<sha>` contains `core-1.0.jar`, `api-1.0.war`, `iam-1.0.war`, `release.json` and `SHA256SUMS`. CD ([`deploy.yml`](.github/workflows/deploy.yml)) runs only after a successful CI run for a push to `main`, and only while the repository variable `CD_ENABLED` is `true`.
 
 ## Security, limitations and roadmap
 
