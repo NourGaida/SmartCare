@@ -315,14 +315,14 @@ SmartCare/
 
 ### Prerequisites
 
-Docker Desktop, Python 3.12 (the version used in CI) for the simulator, detector and MLOps environments, Node.js 22 for frontend tests, Maven 3.9+, JDK 25 and WildFly 42. Run the commands from the repository root, with Maven on your PATH and `JAVA_HOME` pointing to JDK 25.
+Docker Desktop, Python 3.13 (the version used in CI and in the `python:3.13.5` worker containers) for the simulator, detector and MLOps environments, Node.js 22 for frontend tests, Maven 3.9+, JDK 25 and WildFly 42. Run the commands from the repository root, with Maven on your PATH and `JAVA_HOME` pointing to JDK 25.
 
 ### 1. Connected portals
 
 Start Docker Desktop, then set `$wildfly` to your installed WildFly directory.
 
 ```powershell
-py -3.12 -m venv .venv-simulator
+py -3.13 -m venv .venv-simulator
 .\.venv-simulator\Scripts\python.exe -m pip install -r iot/simulator/requirements.txt
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\init-local-care.ps1
 
@@ -458,8 +458,8 @@ GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) runs six jobs on every pus
 |---|---|
 | `java` | `mvn verify` with MongoDB and Mosquitto, no skipped tests, the boundary between the two WARs, and the upload of `smartcare-release-<sha>` |
 | `frontend` | Required files, JavaScript syntax and the Node test suites |
-| `simulator` | Simulator scenarios |
-| `python` | Rule detection, ML inference and broker ACL tests on Python 3.12 with pinned dependencies, no skipped tests |
+| `simulator` | Simulator scenarios on Python 3.13 |
+| `python` | Rule detection, ML inference and broker ACL tests on Python 3.13 with pinned dependencies, no skipped tests |
 | `deploy-config` | Deployment scripts, pinned image tags and the production Compose file |
 | `release-smoke` | Starts the production stack from the release bundle, runs a patient flow through IAM, API and MQTT, checks HTTPS and rolls back a broken release |
 
