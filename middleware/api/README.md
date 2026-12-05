@@ -6,7 +6,8 @@ The `api` module contains the JAX-RS application and the deployable WAR.
 
 - `SmartCareApplication`: JAX-RS application path.
 - `HealthSource` / `DatabaseHealthSource`: `/health` and `/health/database` endpoints.
-- `IngestionHealthSource`: `/health/ingestion` endpoint with broker connection state and ingestion counters.
+- `IngestionHealthSource`: public `/health/ingestion` endpoint with `status` and the broker connection state only.
+- `AdminIngestionResource`: `/admin/ingestion`, the ingestion counters and audit write failures, role `ADMIN`.
 - `PatientMeasurementsResource`: `GET /me/measurements`, limited to the patient in the authenticated session.
 - `WEB-INF/beans.xml`: CDI descriptor for the web module.
 - `DatabaseHealthSourceTest` / `IngestionHealthSourceTest`: health endpoint tests.
@@ -92,7 +93,7 @@ curl.exe -i http://localhost:8080/smartcare/api/health/database
 curl.exe -i http://localhost:8080/smartcare/api/health/ingestion
 ```
 
-The first two are expected to return HTTP 200 when MongoDB is reachable. `/health/ingestion` returns 200 when MongoDB and the schema are ready and 503 otherwise; its body reports `connected`, `received`, `saved`, `duplicate`, `rejected`, `storeFailed`, `rejectedByReason`, `lastRejectionReason` and `lastMessageAt`.
+The first two are expected to return HTTP 200 when MongoDB is reachable. `/health/ingestion` returns 200 when MongoDB and the schema are ready and 503 otherwise; its body reports `status` and `connected` only. The counters (`connected`, `received`, `saved`, `duplicate`, `rejected`, `storeFailed`, `unowned`, `ownershipConflict`, `outOfOrder`, `rejectedByReason`, `lastRejectionReason`, `lastMessageAt` and `auditWriteFailures`) are at `/admin/ingestion`, for a session with the `ADMIN` role (401 without a session, 403 for other roles).
 
 ## Dependency direction
 

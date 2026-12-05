@@ -5,7 +5,6 @@ import com.smartcare.core.persistence.MongoProvider;
 import com.smartcare.api.persistence.SchemaInitializer;
 import jakarta.inject.Inject;
 import jakarta.json.Json;
-import jakarta.json.JsonObjectBuilder;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -13,6 +12,11 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import org.bson.Document;
 
+/**
+ * Public ingestion health: {@code status} (MongoDB and the schema ready) and {@code connected}
+ * (the MQTT receiver) only. The traffic and rejection counters are for administrators, at
+ * {@link AdminIngestionResource} (TASK 04).
+ */
 @Path("/health/ingestion")
 public class IngestionHealthSource {
 
@@ -48,15 +52,15 @@ public class IngestionHealthSource {
 
     IngestionHealth check() {
         boolean databaseReady = ping() && schemaReady();
-        IngestionCounters.Snapshot snapshot = counters.snapshot();
+        boolean connected = counters.snapshot().connected();
         if (databaseReady) {
             return new IngestionHealth(
                     Response.Status.OK.getStatusCode(),
-                    body("ok", snapshot));
+                    body("ok", connected));
         }
         return new IngestionHealth(
                 Response.Status.SERVICE_UNAVAILABLE.getStatusCode(),
-                body("error", snapshot));
+                body("error", connected));
     }
 
     private boolean ping() {
@@ -77,32 +81,8 @@ public class IngestionHealthSource {
         }
     }
 
-    private static String body(String status, IngestionCounters.Snapshot snapshot) {
-        JsonObjectBuilder reasons = Json.createObjectBuilder();
-        snapshot.rejectedByReason().forEach(reasons::add);
-        JsonObjectBuilder body = Json.createObjectBuilder()
-                .add("status", status)
-                .add("connected", snapshot.connected())
-                .add("received", snapshot.received())
-                .add("saved", snapshot.saved())
-                .add("duplicate", snapshot.duplicate())
-                .add("rejected", snapshot.rejected())
-                .add("storeFailed", snapshot.storeFailed())
-                .add("unowned", snapshot.unowned())
-                .add("ownershipConflict", snapshot.ownershipConflict())
-                .add("outOfOrder", snapshot.outOfOrder())
-                .add("rejectedByReason", reasons.build());
-        if (snapshot.lastRejectionReason() == null) {
-            body.addNull("lastRejectionReason");
-        } else {
-            body.add("lastRejectionReason", snapshot.lastRejectionReason());
-        }
-        if (snapshot.lastMessageAt() == null) {
-            body.addNull("lastMessageAt");
-        } else {
-            body.add("lastMessageAt", snapshot.lastMessageAt().toString());
-        }
-        return body.build().toString();
+    private static String body(String status, boolean connected) {
+        return Json.createObjectBuilder().add("status", status).add("connected", connected).build().toString();
     }
 
     record IngestionHealth(int status, String body) {

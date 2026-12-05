@@ -5,6 +5,7 @@ import com.mongodb.MongoClientSettings;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
+import com.smartcare.api.AdminIngestionResource;
 import com.smartcare.api.CareResource;
 import com.smartcare.api.DatabaseHealthSource;
 import com.smartcare.api.HealthSource;
@@ -125,6 +126,7 @@ class ApiAuthorizationMatrixTest {
                 case PATIENT_SELF -> patientSelf(route);
                 case PROFESSIONAL_LIST -> professionalList(route);
                 case ASSIGNED -> assigned(route);
+                case ADMIN -> admin(route);
             }
         }
         // The writes never reached patient B.
@@ -210,6 +212,14 @@ class ApiAuthorizationMatrixTest {
         }
         withoutAssignment(() -> expect(route, "professional P, assignment removed", PRO_P, route.target().apply(A),
                 403, null, both()));
+    }
+
+    private void admin(Route route) {
+        unauthenticated(route, route.target().apply(A));
+        for (Caller wrongRole : List.of(PATIENT_A, PRO_P)) {
+            expect(route, wrongRole.label() + " (wrong role)", wrongRole, route.target().apply(A), 403, null, both());
+        }
+        expect(route, "admin", ADMIN, route.target().apply(A), route.ok(), marker(route, A), both());
     }
 
     private void unauthenticated(Route route, Call call) {
@@ -363,6 +373,7 @@ class ApiAuthorizationMatrixTest {
                 new HealthSource(),
                 new DatabaseHealthSource(provider, schema),
                 new IngestionHealthSource(provider, schema, new IngestionCounters()),
+                new AdminIngestionResource(new IngestionCounters(), trail),
                 new CareResource(new CareRepository(database), measurements, new AlertRepository(database), simulations, trail),
                 new PatientMeasurementsResource(measurements),
                 new MyPredictionsResource(new DeviceOwnershipRepository(provider), predictions));

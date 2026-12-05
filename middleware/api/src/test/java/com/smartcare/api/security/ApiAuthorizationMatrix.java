@@ -23,7 +23,9 @@ final class ApiAuthorizationMatrix {
         /** The professional's list of assigned patients. */
         PROFESSIONAL_LIST,
         /** One patient's data, only for a professional assigned to that patient. */
-        ASSIGNED
+        ASSIGNED,
+        /** Operational data with no patient in it, for the ADMIN role only; not audited. */
+        ADMIN
     }
 
     /** What a route writes to {@code audit_events}. */
@@ -80,6 +82,8 @@ final class ApiAuthorizationMatrix {
             open("GET health"),
             open("GET health/database"),
             open("GET health/ingestion"),
+            new Route("GET admin/ingestion", Access.ADMIN, 200, owner -> none(), owner -> "auditWriteFailures", List.of(),
+                    null, Audit.NONE),
             new Route("GET patients", Access.PROFESSIONAL_LIST, 200, owner -> none(), Owner::name, List.of(),
                     "patients.list", Audit.EVERY_CALL),
             assigned("GET patients/{patientId}/measurements", "measurements.read", Owner::deviceId),

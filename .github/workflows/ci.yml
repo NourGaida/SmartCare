@@ -305,6 +305,21 @@ jobs:
           test "$(c -f "$base/smartcare/api/me/measurements" | json '["measurements"].__len__()')" = 0
           test "$(c -o /dev/null -w '%{http_code}' "$base/smartcare/api/patients")" = 403
 
+          echo "audit trail: a refused read is recorded under the caller's request ID, which the logs carry"
+          rid=$(python3 -c 'import uuid; print(uuid.uuid4())')
+          c -o /dev/null -D refused-headers.txt -H "X-Request-Id: $rid" "$base/smartcare/api/patients"
+          tr -d '\r' < refused-headers.txt > refused-headers.clean
+          grep -qix "x-request-id: $rid" refused-headers.clean
+          docker exec smartcare-mongodb mongosh --quiet -u "$MONGO_ROOT_USERNAME" -p "$MONGO_ROOT_PASSWORD" \
+            --authenticationDatabase admin smartcare --eval "
+              const events = db.audit_events.find({requestId:'$rid'}).toArray();
+              printjson(events);
+              const e = events[0];
+              if (events.length !== 1 || e.action !== 'patients.list' || e.outcome !== 'denied' || e.status !== 403
+                  || e.actor.userId !== '$user' || e.client !== 'web') quit(1);"
+          docker logs smartcare-wildfly > wildfly.log 2>&1
+          grep "rid=$rid" wildfly.log
+
           echo "enroll a device for the patient"
           docker exec smartcare-mongodb mongosh --quiet -u "$MONGO_ROOT_USERNAME" -p "$MONGO_ROOT_PASSWORD" \
             --authenticationDatabase admin smartcare --eval "
@@ -322,6 +337,26 @@ jobs:
           echo "patient sees $rows measurement(s)"; [ "$rows" -gt 0 ]
           c -f "$base/smartcare/api/health/ingestion" | tee ingestion.json
           test "$(json '["connected"]' < ingestion.json)" = True
+          python3 -c "import json,sys; body=json.load(sys.stdin); assert sorted(body) == ['connected', 'status'], body" < ingestion.json
+
+          echo "the ingestion counters need ADMIN: anonymous 401, patient 403, seeded admin 200"
+          test "$(curl -sS --insecure --noproxy '*' --max-time 15 -o /dev/null -w '%{http_code}' "$base/smartcare/api/admin/ingestion")" = 401
+          test "$(c -o /dev/null -w '%{http_code}' "$base/smartcare/api/admin/ingestion")" = 403
+          # There is no admin signup route: a CI account signs up, then MongoDB gives it the ADMIN role.
+          admin_jar=$(mktemp)
+          a() { curl -sS --insecure --noproxy '*' --max-time 15 --cookie "$admin_jar" --cookie-jar "$admin_jar" "$@"; }
+          a -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{"name":"CI Admin","email":"ci-admin@example.test","password":"ci-admin-password-123"}' \
+            "$base/iam/api/auth/signup" | grep -qx 201
+          docker exec smartcare-mongodb mongosh --quiet -u "$MONGO_ROOT_USERNAME" -p "$MONGO_ROOT_PASSWORD" \
+            --authenticationDatabase admin smartcare --eval "
+              const r = db.users.updateOne({email:'ci-admin@example.test'}, {\$set:{role:'ADMIN'}});
+              if (r.modifiedCount !== 1) quit(1);"
+          a -f -o /dev/null -H 'Content-Type: application/json' \
+            -d '{"email":"ci-admin@example.test","password":"ci-admin-password-123"}' "$base/iam/api/auth/login"
+          a -f "$base/smartcare/api/admin/ingestion" | tee counters.json
+          test "$(json '["saved"]' < counters.json)" -gt 0
+          test "$(json '["auditWriteFailures"]' < counters.json)" = 0
           # Capture first: under pipefail, "producer | grep -q" fails at random when grep exits
           # on the first match and the producer is still writing (broken pipe).
           docker logs smartcare-detector > detector.log 2>&1

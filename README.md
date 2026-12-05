@@ -178,7 +178,7 @@ Raw messages use **JSON**, **MQTT QoS 1** and **retain=false**. QoS 1 means *at 
 2. **Ownership:** the patient is resolved server-side from device ownership.
 3. **Persistence:** `MeasurementRepository` inserts the measurement using the MongoDB unique index. Redeliveries are classified as duplicates instead of creating a second record.
 4. **Notification:** after a successful insert, the API republishes the reading on `smartcare/v1/persisted/{deviceId}` with an opaque `assignmentId`, a one-way hash of the resolved device–patient assignment, so that downstream windows never mix two patients.
-5. **Observability:** `IngestionCounters` tracks received, saved, duplicate, rejected and failed-store messages, the connection state and rejection counts by reason, exposed at `/smartcare/api/health/ingestion`.
+5. **Observability:** `IngestionCounters` tracks received, saved, duplicate, rejected and failed-store messages, the connection state and rejection counts by reason, exposed to the `ADMIN` role at `/smartcare/api/admin/ingestion` with the audit write failures; the public `/smartcare/api/health/ingestion` reports only `status` and `connected`.
 
 **Rule alerts.** The detector reads the persisted-reading notifications and publishes confirmation or resolution events. The API checks each event against a stored measurement and creates or updates the alert in MongoDB. Patients can read their own alerts. Assigned professionals can read and acknowledge them. [Event handler](middleware/api/src/main/java/com/smartcare/api/ingestion/DetectionEventHandler.java) · [Alert repository](middleware/api/src/main/java/com/smartcare/api/persistence/AlertRepository.java) · [Care routes](middleware/api/src/main/java/com/smartcare/api/CareResource.java)
 
@@ -396,7 +396,8 @@ The full contract, with roles and error formats, is in [`docs/api/contract.md`](
 
 | Method | Path | Meaning |
 |---|---|---|
-| `GET` | `/health`, `/health/database`, `/health/ingestion` | Application liveness, MongoDB readiness and MQTT ingestion counters |
+| `GET` | `/health`, `/health/database`, `/health/ingestion` | Application liveness, MongoDB readiness and MQTT connection state (`status` and `connected` only) |
+| `GET` | `/admin/ingestion` | Ingestion counters and audit write failures, role `ADMIN` |
 | `GET` | `/me/measurements`, `/me/alerts`, `/me/devices`, `/me/latest-simulation` | Patient data scoped to the session |
 | `GET` | `/me/predictions` | The patient's own experimental shadow predictions |
 | `GET` | `/patients`, `/patients/{patientId}/measurements`, `/patients/{patientId}/alerts`, `/patients/{patientId}/latest-simulation` | Professional access, scoped to assigned patients |
