@@ -37,6 +37,7 @@ public class SchemaInitializer {
     public static final String DEVICE_OWNERSHIP = CollectionNames.DEVICE_OWNERSHIP;
     public static final String USERS = CollectionNames.USERS;
     public static final String ASSIGNMENTS = CollectionNames.ASSIGNMENTS;
+    public static final String ML_PREDICTIONS = CollectionNames.ML_PREDICTIONS;
 
     public static final String DUPLICATE_INDEX_NAME = "uq_device_boot_sequence";
     // The duplicate key is defined here only. Correctness relies on bootId changing
@@ -81,6 +82,7 @@ public class SchemaInitializer {
             ensureCollection(database, DEVICES, devicesValidator(), devicesIndexes());
             ensureCollection(database, DEVICE_OWNERSHIP, deviceOwnershipValidator(), deviceOwnershipIndexes());
             ensureCollection(database, ASSIGNMENTS, assignmentsValidator(), assignmentsIndexes());
+            ensureCollection(database, ML_PREDICTIONS, mlPredictionsValidator(), mlPredictionsIndexes());
             ready.set(true);
             return true;
         } catch (RuntimeException e) {
@@ -234,5 +236,38 @@ public class SchemaInitializer {
                         new IndexOptions().unique(true).name("uq_professional_patient")),
                 new IndexModel(new Document("patientId", 1),
                         new IndexOptions().name("ix_assignment_patient")));
+    }
+
+    private static Document mlPredictionsValidator() {
+        // Experimental, shadow-mode predictions. clinicalAlert must always be false so a
+        // stored ML score can never be mistaken for a clinical decision (§15).
+        Document properties = new Document()
+                .append("predictionId", new Document("bsonType", "string"))
+                .append("deviceId", new Document("bsonType", "string"))
+                .append("assignmentId", new Document("bsonType", List.of("string", "null")))
+                .append("windowStart", new Document("bsonType", List.of("int", "long")))
+                .append("windowEnd", new Document("bsonType", List.of("int", "long")))
+                .append("windowSize", new Document("bsonType", List.of("int", "long")))
+                .append("anomalyScore", new Document("bsonType", List.of("double", "int", "long")))
+                .append("threshold", new Document("bsonType", List.of("double", "int", "long", "null")))
+                .append("isAnomaly", new Document("bsonType", "bool"))
+                .append("modelChecksum", new Document("bsonType", List.of("string", "null")))
+                .append("mode", new Document("bsonType", "string"))
+                .append("clinicalAlert", new Document("bsonType", "bool").append("enum", List.of(false)))
+                .append("createdAt", new Document("bsonType", "date"));
+        return new Document("bsonType", "object")
+                .append("required", List.of("predictionId", "deviceId", "anomalyScore",
+                        "isAnomaly", "mode", "clinicalAlert", "createdAt"))
+                .append("properties", properties);
+    }
+
+    private static List<IndexModel> mlPredictionsIndexes() {
+        return List.of(
+                new IndexModel(new Document("predictionId", 1),
+                        new IndexOptions().unique(true).name("uq_prediction_id")),
+                new IndexModel(new Document("deviceId", 1).append("createdAt", -1),
+                        new IndexOptions().name("ix_prediction_device_time")),
+                new IndexModel(new Document("assignmentId", 1).append("createdAt", -1),
+                        new IndexOptions().name("ix_prediction_assignment_time")));
     }
 }

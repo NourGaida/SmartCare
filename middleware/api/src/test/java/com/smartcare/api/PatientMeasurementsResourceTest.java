@@ -81,9 +81,9 @@ class PatientMeasurementsResourceTest {
         resource = new PatientMeasurementsResource(measurements);
         iamSessions.clear();
         filter = new SecurityFilter();
-        filter.verifier = sessionId -> iamSessions.containsKey(sessionId)
+        filter.setVerifier(sessionId -> iamSessions.containsKey(sessionId)
                 ? IdentityVerifier.Verification.authenticated(iamSessions.get(sessionId))
-                : IdentityVerifier.Verification.unauthenticated();
+                : IdentityVerifier.Verification.unauthenticated());
         patientA = login("patient-A", "PATIENT");
         patientB = login("patient-B", "PATIENT");
 

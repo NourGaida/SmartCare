@@ -1,0 +1,36 @@
+package com.smartcare.api.ownership;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
+
+/**
+ * Derives a trusted, opaque assignment identifier from the server-resolved ownership.
+ *
+ * <p>The ML pipeline must key its measurement windows on an assignment identity so that
+ * samples from two patients can never share a window (§14). Devices cannot be trusted to
+ * supply a patientId, and the raw patientId must not leak to the experimental ML path, so
+ * the identifier is a one-way SHA-256 over the resolved {@code (deviceId, patientId)}:
+ * stable for a given assignment, different the moment the device is reassigned.
+ */
+public final class AssignmentId {
+
+    private AssignmentId() {
+    }
+
+    /** Opaque id for the resolved owner, or {@code null} when the measurement is unowned. */
+    public static String of(String deviceId, String patientId) {
+        if (deviceId == null || deviceId.isBlank() || patientId == null || patientId.isBlank()) {
+            return null;
+        }
+        try {
+            MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            byte[] digest = sha.digest((deviceId + "\0" + patientId).getBytes(StandardCharsets.UTF_8));
+            String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
+            return "a1_" + encoded.substring(0, 22);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is required but unavailable", e);
+        }
+    }
+}

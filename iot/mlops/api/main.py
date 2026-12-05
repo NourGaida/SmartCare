@@ -1,14 +1,24 @@
-
 from pathlib import Path
+import hashlib
+import os
+import warnings
 
 import joblib
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
+from sklearn.exceptions import InconsistentVersionWarning
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH = ROOT / "models" / "bidmc" / "isolation_forest_bidmc.joblib"
+
+# Bound untrusted input so a malformed request cannot allocate unbounded memory.
+MAX_DEVICE_ID_LENGTH = 64
+MAX_MEASUREMENTS = 128
 
 app = FastAPI(
     title="SmartCare ML Inference API",
@@ -16,8 +26,41 @@ app = FastAPI(
     description="Experimental anomaly detection on physiological measurements",
 )
 
-# Load the trained model bundle once at startup.
-bundle = joblib.load(MODEL_PATH)
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc):
+    # A rejected non-finite value (NaN/Infinity) must not be echoed back: the raw
+    # input would make the 422 body itself fail to serialize and surface as a 500.
+    # Keep type/loc/msg (what a client needs) and drop the un-serialisable payload.
+    safe = [{k: v for k, v in dict(err).items() if k not in ("input", "ctx")}
+            for err in exc.errors()]
+    return JSONResponse(status_code=422, content=jsonable_encoder({"detail": safe}))
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 16), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_model(path):
+    # Reject an artifact built against a different scikit-learn version.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", InconsistentVersionWarning)
+        return joblib.load(path)
+
+
+# Load the local trained model bundle once at startup, pinned by content hash.
+model_checksum = file_sha256(MODEL_PATH)
+_expected_checksum = os.getenv("SMARTCARE_MODEL_SHA256")
+if _expected_checksum and _expected_checksum.lower() != model_checksum:
+    raise RuntimeError(
+        "Model checksum mismatch: refusing to serve an artifact that is not the "
+        "approved release (set SMARTCARE_MODEL_SHA256 to the approved digest)."
+    )
+bundle = load_model(MODEL_PATH)
 pipeline = bundle["pipeline"]
 features = bundle["features"]
 threshold = float(bundle["threshold"])
@@ -26,13 +69,14 @@ window_size = int(bundle["window_size"])
 
 class Measurement(BaseModel):
     timestampSeconds: int = Field(ge=0)
-    heartRate: float = Field(ge=30, le=220)
-    spo2: float = Field(ge=50, le=100)
+    # allow_inf_nan=False makes NaN/Infinity an explicit 422 rather than a 500 downstream.
+    heartRate: float = Field(ge=30, le=220, allow_inf_nan=False)
+    spo2: float = Field(ge=50, le=100, allow_inf_nan=False)
 
 
 class PredictionRequest(BaseModel):
-    deviceId: str = Field(min_length=1)
-    measurements: list[Measurement]
+    deviceId: str = Field(min_length=1, max_length=MAX_DEVICE_ID_LENGTH)
+    measurements: list[Measurement] = Field(max_length=MAX_MEASUREMENTS)
 
     @model_validator(mode="after")
     def validate_window(self):
@@ -77,6 +121,18 @@ def health():
     }
 
 
+@app.get("/health/live")
+def live():
+    # Liveness: the process is up and serving; says nothing about the model.
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def ready():
+    # Readiness: the approved model artifact is loaded and ready to score.
+    return {"status": "ready", "modelLoaded": True, "modelChecksum": model_checksum}
+
+
 @app.get("/model-info")
 def model_info():
     return {
@@ -85,6 +141,7 @@ def model_info():
         "windowSize": window_size,
         "features": features,
         "threshold": threshold,
+        "modelChecksum": model_checksum,
         "mode": "shadow",
         "clinicalValidation": False,
     }
@@ -102,6 +159,7 @@ def predict(request: PredictionRequest):
     return {
         "deviceId": request.deviceId,
         "model": "IsolationForest",
+        "modelChecksum": model_checksum,
         "anomalyScore": score,
         "threshold": threshold,
         "flagged": flagged,

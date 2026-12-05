@@ -38,6 +38,7 @@ public class MqttReceiver {
     private final MeasurementMessageHandler handler;
     private final IngestionCounters counters;
     private final DetectionEventHandler detectorEvents;
+    private final PredictionMessageHandler predictions;
     private final SequenceTracker sequences;
     private final long reconnectDelayMs;
     private final AtomicBoolean running = new AtomicBoolean();
@@ -51,6 +52,7 @@ public class MqttReceiver {
         this.handler = null;
         this.counters = null;
         this.detectorEvents = null;
+        this.predictions = null;
         this.sequences = null;
         this.reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS;
     }
@@ -61,8 +63,9 @@ public class MqttReceiver {
             MeasurementMessageHandler handler,
             IngestionCounters counters,
             DetectionEventHandler detectorEvents,
+            PredictionMessageHandler predictions,
             SequenceTracker sequences) {
-        this(config, handler, counters, detectorEvents, sequences, DEFAULT_RECONNECT_DELAY_MS);
+        this(config, handler, counters, detectorEvents, predictions, sequences, DEFAULT_RECONNECT_DELAY_MS);
     }
 
     MqttReceiver(
@@ -70,15 +73,17 @@ public class MqttReceiver {
             MeasurementMessageHandler handler,
             IngestionCounters counters,
             long reconnectDelayMs) {
-        this(config, handler, counters, null, new SequenceTracker(), reconnectDelayMs);
+        this(config, handler, counters, null, null, new SequenceTracker(), reconnectDelayMs);
     }
 
     private MqttReceiver(IngestionConfig config, MeasurementMessageHandler handler, IngestionCounters counters,
-                         DetectionEventHandler detectorEvents, SequenceTracker sequences, long reconnectDelayMs) {
+                         DetectionEventHandler detectorEvents, PredictionMessageHandler predictions,
+                         SequenceTracker sequences, long reconnectDelayMs) {
         this.config = config;
         this.handler = handler;
         this.counters = counters;
         this.detectorEvents = detectorEvents;
+        this.predictions = predictions;
         this.sequences = sequences;
         this.reconnectDelayMs = reconnectDelayMs;
     }
@@ -166,6 +171,9 @@ public class MqttReceiver {
             if (detectorEvents != null) {
                 current.subscribe(DetectionEventHandler.EVENTS_TOPIC, 1).waitForCompletion(CONNECT_TIMEOUT_MS);
             }
+            if (predictions != null) {
+                current.subscribe(PredictionMessageHandler.PREDICTIONS_TOPIC, 1).waitForCompletion(CONNECT_TIMEOUT_MS);
+            }
             counters.setConnected(true);
             LOG.info("Subscribed to " + config.topic() + " with QoS " + config.qos());
         } catch (MqttException | RuntimeException e) {
@@ -210,6 +218,14 @@ public class MqttReceiver {
                     detectorEvents.handle(message.getPayload());
                 } catch (RuntimeException e) {
                     LOG.warning("Detection event persistence failed: " + e.getClass().getSimpleName());
+                }
+                return;
+            }
+            if (predictions != null && PredictionMessageHandler.PREDICTIONS_TOPIC.equals(topic)) {
+                try {
+                    predictions.handle(message.getPayload());
+                } catch (RuntimeException e) {
+                    LOG.warning("Prediction persistence failed: " + e.getClass().getSimpleName());
                 }
                 return;
             }
@@ -263,8 +279,11 @@ public class MqttReceiver {
     private void notifyDetector(IngestionResult result, MqttMessage message) {
         if (detectorEvents == null) return;
         try {
-            // The detector only receives measurements after a successful MongoDB write.
-            client.publish(DetectionEventHandler.PERSISTED_PREFIX + result.deviceId(), message.getPayload(), 1, false);
+            // The detector only receives measurements after a successful MongoDB write, enriched
+            // with the trusted assignment identity so downstream windows cannot mix patients.
+            byte[] payload = PersistedMessage.withAssignmentId(
+                    message.getPayload(), handler.assignmentId(result));
+            client.publish(DetectionEventHandler.PERSISTED_PREFIX + result.deviceId(), payload, 1, false);
         } catch (MqttException e) {
             LOG.warning("Could not notify the detector about a persisted measurement: " + e.getReasonCode());
         }

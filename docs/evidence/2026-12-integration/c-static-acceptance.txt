@@ -1,0 +1,70 @@
+﻿Static acceptance checks for TASK 01 (PowerShell, no Docker). Date: 2026-12-05T14:59:25.7759869+01:00
+
+== 1. Relative links in README.md, attribution.md and docs/README.md resolve to existing paths ==
+OK    README.md : 67 relative link(s) checked
+OK    attribution.md : 24 relative link(s) checked
+OK    docs/README.md : 48 relative link(s) checked
+
+== 2. NUL bytes: every file git grep matches must be binary (not source) ==
+binary  docs/assets/architecture.png
+binary  docs/assets/confusion_matrix.png
+binary  docs/assets/ingestion.png
+binary  docs/assets/ml_metrics.png
+binary  docs/iot/Rapport_Avancement_SmartCare_MLOps_Illustre.pdf
+binary  docs/iot/SmartCare_Scope_Statement.pdf
+binary  frontends/backoffice/fonts/dm-sans-latin-ext-v17.woff2
+binary  frontends/backoffice/fonts/dm-sans-latin-v17.woff2
+binary  frontends/backoffice/fonts/manrope-latin-ext-v23.woff2
+binary  frontends/backoffice/fonts/manrope-latin-v23.woff2
+binary  frontends/backoffice/icon-192.png
+binary  frontends/backoffice/icon-512.png
+binary  frontends/frontoffice/fonts/dm-sans-latin-ext-v17.woff2
+binary  frontends/frontoffice/fonts/dm-sans-latin-v17.woff2
+binary  frontends/frontoffice/fonts/manrope-latin-ext-v23.woff2
+binary  frontends/frontoffice/fonts/manrope-latin-v23.woff2
+binary  frontends/frontoffice/icon-192.png
+binary  frontends/frontoffice/icon-512.png
+binary  iot/mlops/models/bidmc/isolation_forest_bidmc.joblib
+binary  iot/mlops/models/isolation_forest.joblib
+binary  iot/mlops/reports/bidmc/bidmc_32_signals.png
+binary  iot/mlops/reports/bidmc/score_distributions.png
+binary  iot/mlops/reports/bidmc/test_recording_analysis.png
+binary  iot/mlops/reports/bidmc/train_recording_analysis.png
+binary  iot/mlops/reports/bidmc/val_recording_analysis.png
+25 file(s) contain NUL; non-binary among them: 0
+AssignmentId.java contains NUL: False
+
+== 3. git grep -n '42\.0\.0\.Final' (allowed: historical evidence, prompts, older ADRs, docs/https-pwa task record) ==
+historical  docs/decisions/ADR-0007-wildfly-startup-config.md:20:- Add `docker/Dockerfile.wildfly-proxy` derived from `quay.io/wildfly/wildfly:42.0.0.Final-jdk25` with both scripts, explicit `CMD`, and `SMARTCARE_SESSION_SECURE=true`.
+historical  docs/https-pwa/00-overview.md:14:- WildFly is a **container** (`quay.io/wildfly/wildfly:42.0.0.Final-jdk25`) publishing `8080` on the host. It is on a different Docker bridge network from nginx, hence `host.docker.internal:8080`.
+historical  docs/https-pwa/01-audit.md:62:| WildFly config | No `standalone.xml` or `*.cli` in repo | Deployment is documented via `jboss-cli` in `middleware/README.md:37-41`; runtime is the Docker image `quay.io/wildfly/wildfly:42.0.0.Final-jdk25`. |
+historical  docs/https-pwa/06-wildfly-proxy.md:39:- Docker Engine with the `quay.io/wildfly/wildfly:42.0.0.Final-jdk25` image available locally (verified).
+historical  docs/https-pwa/07-https-verification.md:55:   docker run --rm -v "${PWD}:/workspace" --entrypoint bash quay.io/wildfly/wildfly:42.0.0.Final-jdk25 -n /workspace/scripts/wildfly-entrypoint.sh
+historical  docs/https-pwa/evidence/2026-11-21-https-verification.txt:44:Command: docker run --rm -v <REPO>:/workspace --entrypoint bash quay.io/wildfly/wildfly:42.0.0.Final-jdk25 -n /workspace/scripts/wildfly-entrypoint.sh
+historical  docs/https-pwa/evidence/2026-11-21-wildfly-proxy.txt:43:Command: docker run --rm -v <TEMP>/wildfly-proxy-embedded.cli:/tmp/probe.cli:ro --entrypoint /bin/bash quay.io/wildfly/wildfly:42.0.0.Final-jdk25 -c '/opt/jboss/wildfly/bin/jboss-cli.sh --file=/tmp/probe.cli'
+historical  docs/prompts/00-master-prompt.md:18:- Backend: Java 25 (Corretto), Maven, multi-module middleware (core, iam, api), Jakarta EE JAX-RS on WildFly 42.0.0.Final.
+historical  docs/prompts/pr-mongo-data-layer.md:78:$wildfly = "<path-to-wildfly-42.0.0.Final>"
+historical  docs/prompts/pr-mongo-data-layer.md:147:$wildfly = '<path-to-wildfly-42.0.0.Final>'
+historical  docs/prompts/pr-mqtt-receiver.md:40:`localhost:1883`, WildFly 42.0.0.Final on `localhost:8080` / `localhost:9990`.
+historical  docs/prompts/pr-mqtt-receiver.md:75:$wildfly = '<USER>\Downloads\wildfly-42.0.0.Final\wildfly-42.0.0.Final'
+historical  docs/prompts/pr-mqtt-receiver.md:184:$wildfly = '<path-to-wildfly-42.0.0.Final>'
+Live (non-historical) references: 0
+
+== 4. 42.0.1.Final in the four pinned places ==
+OK    deploy/versions.env : WILDFLY_IMAGE=quay.io/wildfly/wildfly:42.0.1.Final-jdk25
+OK    deploy/wildfly/Dockerfile : ARG WILDFLY_IMAGE=quay.io/wildfly/wildfly:42.0.1.Final-jdk25
+OK    deploy/docker-compose.yml : image: smartcare/wildfly-native:${WILDFLY_IMAGE_TAG:-42.0.1.Final-jdk25}
+OK    docker/Dockerfile.wildfly-proxy : FROM quay.io/wildfly/wildfly:42.0.1.Final-jdk25
+
+== 5. The detector image's input file exists ==
+OK    iot/mlops/requirements-test.txt
+      Dockerfile: COPY iot/simulator/requirements.txt /tmp/requirements-workers.txt
+      Dockerfile: COPY iot/mlops/requirements-test.txt /tmp/requirements-ml.txt
+      Dockerfile: RUN pip install --no-cache-dir -r /tmp/requirements-workers.txt \
+      Dockerfile: grep -v -E '^(pytest|httpx)==' /tmp/requirements-ml.txt > /tmp/requirements-ml-runtime.txt \
+      Dockerfile: && pip install --no-cache-dir -r /tmp/requirements-ml-runtime.txt; \
+      Dockerfile: && rm -f /tmp/requirements-*.txt
+
+Failures: 0
+
+Exit code: 0

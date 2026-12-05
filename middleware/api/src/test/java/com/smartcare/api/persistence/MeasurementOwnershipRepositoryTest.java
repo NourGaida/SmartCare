@@ -81,6 +81,17 @@ class MeasurementOwnershipRepositoryTest {
         assertEquals("patient-new", stored.patientId());
     }
 
+    @Test
+    void storedPatientIdReturnsTheResolvedOwnerForTheAssignmentIdentity() {
+        insertOwnership("sc-001", "patient-A", Instant.parse("2026-11-01T12:00:00Z"), null);
+        assertEquals(SaveResult.SAVED, repository.save(MongoTestSupport.good("sc-001", "boot-A", 1)));
+        assertEquals("patient-A", repository.storedPatientId("sc-001", "boot-A", 1).orElseThrow());
+
+        // An unowned measurement yields no assignment identity.
+        assertEquals(SaveResult.SAVED, repository.save(MongoTestSupport.good("sc-999", "boot-A", 1)));
+        assertTrue(repository.storedPatientId("sc-999", "boot-A", 1).isEmpty());
+    }
+
     private void insertOwnership(String deviceId, String patientId, Instant validFrom, Instant validTo) {
         org.bson.Document doc = new org.bson.Document("deviceId", deviceId)
                 .append("patientId", patientId)

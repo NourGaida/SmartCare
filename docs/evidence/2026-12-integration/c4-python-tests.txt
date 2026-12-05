@@ -1,0 +1,31 @@
+﻿Command: SMARTCARE_MEASURE_INFERENCE=1 python -m pytest -ra iot/detection/tests iot/mlops/tests deploy/tests
+Date: 2026-12-05T14:49:48.5433615+01:00
+Python: Python 3.13.5 (CI uses 3.12)
+============================= test session starts =============================
+platform win32 -- Python 3.13.5, pytest-9.2.0, pluggy-1.7.0
+rootdir: <REPO>
+plugins: anyio-4.11.0, langsmith-0.7.22
+collected 96 items
+
+iot\detection\tests\test_detection_integration.py .                      [  1%]
+iot\detection\tests\test_detector.py ....                                [  5%]
+iot\detection\tests\test_duration_detector.py .........                  [ 14%]
+iot\detection\tests\test_event_manager.py .......                        [ 21%]
+iot\detection\tests\test_event_serializer.py ...                         [ 25%]
+iot\detection\tests\test_instance_lock.py ..                             [ 27%]
+iot\detection\tests\test_temporal_detector.py .........                  [ 36%]
+iot\mlops\tests\test_clinical_safety.py ....                             [ 40%]
+iot\mlops\tests\test_inference.py ...............................        [ 72%]
+iot\mlops\tests\test_inference_hardening.py ..........                   [ 83%]
+iot\mlops\tests\test_mqtt_inference.py ..........                        [ 93%]
+deploy\tests\test_broker_security.py ......                              [100%]
+
+============================== warnings summary ===============================
+..\..\AppData\Roaming\Python\Python313\site-packages\fastapi\testclient.py:1
+  <USER>\AppData\Roaming\Python\Python313\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 96 passed, 1 warning in 20.16s ========================
+
+Exit code: 0

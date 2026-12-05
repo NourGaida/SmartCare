@@ -1,0 +1,34 @@
+# SmartCare roadmap progress
+
+Driven by [`docs/prompts/2026-12-roadmap-master-prompt.md`](../prompts/2026-12-roadmap-master-prompt.md).
+One task per pull request, in the order below. Every task PR updates this file.
+
+## Decisions recorded at the first run (2026-12-05)
+
+| Item | Value |
+| --- | --- |
+| Checkpoint policy | `merge-only` (chosen at the first run; replaces the decision sheet's default `design+merge` and the `CLAUDE.md` rule "stop at the end of each phase"). Claude stops when a task's PR is ready to merge, and always before production-server changes, anything involving secrets, a failing gate whose fix changes behaviour outside the task, an undecided design question, or a task gated on `LLM_APPROVED`. |
+| Merge policy | `team-merges`: the team reviews and merges every PR. |
+| Deadline | none |
+| Server inputs (`SERVER_HOST`, `SSH_KEY_PATH`, `DOMAIN`, `LIGHTSAIL_RAM_GB`, `LETSENCRYPT_EMAIL`) | to be asked at TASK 02; secrets are never written here |
+| `LLM_APPROVED` | `no`: tasks 11 to 13 are skipped until the supervisor approves the AI layer |
+
+## Tasks
+
+| # | Task | Branch | Status | PR | Date | Note |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 01 Integrate MLOps branch, WildFly 42.0.1.Final, CI | `chore/integrate-production-mlops` | PR open, waiting for CI and team merge | [#21](https://github.com/NourGaida/SmartCare/pull/21) | 2026-12-05 | Merge, NUL fix, Python CI job, README restored, WildFly 42.0.1; local checks pass, MongoDB/MQTT tests, image builds and release-smoke are CI-ONLY. |
+| 2 | 04 Bounded reads, authorization matrix, audit trail | `feat/bounded-reads-authz-audit` | not started | | | needs 01 merged |
+| 3 | 02 First production deploy, backups, runbook | `fix/cd-manual-dispatch` + server work | not started | | | needs 04 merged and the server inputs |
+| 4 | 03 Separate JVMs, one DB account per JVM | `feat/separate-jvms` | not started | | | needs 02 done |
+| 5 | 05 No-loss ingestion | `feat/no-loss-ingestion` | not started | | | needs 03 merged |
+| 6 | 06 Device lifecycle, admin API, MQTT TLS | `feat/device-lifecycle-admin` | not started | | | needs 05 merged |
+| 7 | 07 Alert lifecycle, explainability, live updates | `feat/alert-lifecycle` | not started | | | needs 06 merged |
+| 8 | 08 Observability, lite | `feat/observability-lite` | not started | | | needs 07 merged |
+| 9 | 09 MLOps data, features, training gates | `feat/mlops-data-features` | not started | | | needs 08 merged |
+| 10 | 10 Model registry, serving, release, drift | `feat/mlops-registry-serving` | not started | | | needs 09 merged |
+| 11 | 11 MCP operations assistant | `feat/mcp-ops-assistant` | blocked | | | `LLM_APPROVED = no` |
+| 12 | 12 Explainable alert and scoped tokens | `feat/mcp-explain-alert` | blocked | | | `LLM_APPROVED = no` |
+| 13 | 13 Monitoring tools and one approved write | `feat/mcp-monitoring-ack` | blocked | | | `LLM_APPROVED = no` |
+| 14 | 14 Load, security and failure-injection tests | `feat/load-security-tests` | not started | | | needs 10 merged (13 if Phase 5 runs); CI-ONLY |
+| 15 | 15 Disaster recovery and remaining deliverables | `feat/dr-deliverables` | not started | | | needs 14 merged |

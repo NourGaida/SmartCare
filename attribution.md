@@ -33,6 +33,14 @@ Ce document est un livrable obligatoire, mis à jour à chaque sprint. Il prése
 | Formulation de la demande documentaire | ChatGPT · version exacte non conservée | À partir du schéma d'architecture fourni par l'équipe, formuler la demande de mise à jour du README et de la déclaration d'attribution. | Aide à la formulation de la demande de cette session, déclarée par l'équipe. | à confirmer par l’équipe |
 | Mise à jour de la documentation | Codex · version exacte non conservée | **résumé du prompt de cette session**. Confronter l'architecture cible aux sources du dépôt, mettre à jour le README et ses deux schémas Mermaid, compléter l'attribution à partir des traces disponibles et vérifier le résultat. | Mise à jour de [README.md](README.md) et de `attribution.md`. Consultation des sources, de l'historique accessible et des workflows de `main`. Relecture du diff, vérification des chemins et liens relatifs, analyse syntaxique des deux diagrammes Mermaid et exécution de `git diff --check`. | à confirmer par l’équipe |
 
+### Usages déclarés en décembre 2026
+
+| Tâche | Outil / modèle | Prompt ou résumé | Contribution de l’IA | Vérification humaine |
+| --- | --- | --- | --- | --- |
+| Audit du dépôt et rédaction des prompts TASK 00 à TASK 04 | Claude (claude.ai) · Opus 5.5 | **résumé**. Auditer l'état de `main`, des branches et de la CI/CD, puis rédiger les prompts des tâches TASK 00 à TASK 04. | Audit du dépôt et rédaction des prompts de tâches. | à confirmer par l’équipe |
+| Exécution de TASK 00 et TASK 01 | Claude Code · Opus 5.5 | [Prompt TASK 00](docs/prompts/2026-12-claude-code-rules.md) · prompt TASK 01 archivé dans `docs/prompts/2026-12-integrate-production-mlops.md` | Ajout de `CLAUDE.md` ; intégration de `feat/production-mlops-integration` dans `main` avec résolution des conflits ; remplacement de l'octet NUL de `AssignmentId.java` ; job CI `python` ; mise à jour du README pour l'architecture à deux WAR ; passage à WildFly 42.0.1.Final. | à confirmer par l’équipe |
+| Migration WildFly deux WAR (PR #13 à #16) et branche `feat/production-mlops-integration` | outil IA à préciser par Nour Gaïda et Nour Shili | à préciser | à préciser | à confirmer par l’équipe |
+
 ---
 
 ## 📚 3. Emprunts, Squelettes de Cours & Plagiat
@@ -124,6 +132,6 @@ Nous sommes conscients que la falsification de ce document ou la non-maîtrise t
 
 - [ ] **Lu et approuvé par l'ensemble des membres de l'équipe**
 
-**Date de dernière mise à jour :** 01/12/2026
+**Date de dernière mise à jour :** 05/12/2026
 
 **Équipe 9 — SmartCare**

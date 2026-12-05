@@ -12,6 +12,7 @@ public final class CollectionNames {
     public static final String DEVICES = "devices";
     public static final String DEVICE_OWNERSHIP = "device_ownership";
     public static final String ASSIGNMENTS = "assignments";
+    public static final String ML_PREDICTIONS = "ml_predictions";
 
     private CollectionNames() {
     }

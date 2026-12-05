@@ -20,7 +20,7 @@ services:
       dockerfile: deploy/wildfly/Dockerfile
       args:
         WILDFLY_IMAGE: ${WILDFLY_IMAGE:?set in deploy/versions.env}
-    image: smartcare/wildfly-native:${WILDFLY_IMAGE_TAG:-42.0.0.Final-jdk25}
+    image: smartcare/wildfly-native:${WILDFLY_IMAGE_TAG:-42.0.1.Final-jdk25}
     container_name: smartcare-wildfly
     ports:
       - "80:8080"
