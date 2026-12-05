@@ -1,14 +1,22 @@
-TASK 00: SmartCare, add the Claude Code rules file and clean up old worktrees
-Goal
+# TASK 00: SmartCare, add the Claude Code rules file and clean up old worktrees
 
-Create CLAUDE.md at the repository root with the exact content below. Claude Code loads it at the start of every session, so these rules apply to every later task. Also remove any git worktrees left on this laptop by earlier sessions. Documentation-only change, no code.
+## Goal
+Create `CLAUDE.md` at the repository root with the exact content below. Claude Code loads it at
+the start of every session, so these rules apply to every later task. Also remove any git
+worktrees left on this laptop by earlier sessions. Documentation-only change, no code.
 
-Steps (one at a time, stop where told)
-Run git fetch origin, git status and git worktree list. Report the output.
-If git worktree list shows anything besides the main checkout, for each extra worktree report its path, its branch, git -C <path> status --short, and whether the branch is pushed (git log origin/<branch>..<branch> --oneline). Then STOP and wait for my "continue". After my "continue": remove each clean, pushed worktree with git worktree remove <path>, then run git worktree prune. Never use --force and never delete a worktree that has uncommitted or unpushed work without my explicit "yes".
-Create branch chore/claude-code-rules from origin/main.
-Create CLAUDE.md with exactly this content:
-markdown
+## Steps (one at a time, stop where told)
+1. Run `git fetch origin`, `git status` and `git worktree list`. Report the output.
+2. If `git worktree list` shows anything besides the main checkout, for each extra worktree
+   report its path, its branch, `git -C <path> status --short`, and whether the branch is
+   pushed (`git log origin/<branch>..<branch> --oneline`). Then STOP and wait for my "continue".
+   After my "continue": remove each clean, pushed worktree with `git worktree remove <path>`,
+   then run `git worktree prune`. Never use `--force` and never delete a worktree that has
+   uncommitted or unpushed work without my explicit "yes".
+3. Create branch `chore/claude-code-rules` from `origin/main`.
+4. Create `CLAUDE.md` with exactly this content:
+
+````markdown
 # SmartCare: rules for Claude Code
 
 Claude Code loads this file at the start of every session in this repository. These rules
@@ -50,12 +58,23 @@ apply to every task, on top of the task prompt. If a prompt contradicts them, as
 - Never document something you did not run. Mark anything untested as `UNVERIFIED`.
 - Leave historical files in `docs/prompts/` untouched; save each new prompt there as a new file.
 - Stop at the end of each phase of a prompt and wait for my "continue".
-Append to .gitignore:
-# Claude Code local files (see CLAUDE.md)
-.claude/worktrees/
-.claude/settings.local.json
-In docs/README.md, after the sentence about historical prompts in prompts/, add: "Rules for coding agents working in this repository are in the root CLAUDE.md."
-Add a row to docs/CHANGELOG.md with today's date: area tooling, summary "Added CLAUDE.md rules for Claude Code (sequential work on a low-power laptop, no worktrees, git and safety rules)", and the files changed.
-Save this prompt verbatim as docs/prompts/2026-12-claude-code-rules.md.
-Commit with the message docs(tooling): add CLAUDE.md rules for Claude Code, push the branch, and open a DRAFT pull request titled "Add CLAUDE.md rules for Claude Code". If gh is not installed or not logged in, give me the pull request link from the push output.
-Report: files changed, commands run, the pull request link, git worktree list and git status.
+````
+
+5. Append to `.gitignore`:
+   ```
+   # Claude Code local files (see CLAUDE.md)
+   .claude/worktrees/
+   .claude/settings.local.json
+   ```
+6. In `docs/README.md`, after the sentence about historical prompts in `prompts/`, add:
+   "Rules for coding agents working in this repository are in the root
+   [`CLAUDE.md`](../CLAUDE.md)."
+7. Add a row to `docs/CHANGELOG.md` with today's date: area `tooling`, summary "Added CLAUDE.md
+   rules for Claude Code (sequential work on a low-power laptop, no worktrees, git and safety
+   rules)", and the files changed.
+8. Save this prompt verbatim as `docs/prompts/2026-12-claude-code-rules.md`.
+9. Commit with the message `docs(tooling): add CLAUDE.md rules for Claude Code`, push the
+   branch, and open a DRAFT pull request titled "Add CLAUDE.md rules for Claude Code". If `gh`
+   is not installed or not logged in, give me the pull request link from the push output.
+10. Report: files changed, commands run, the pull request link, `git worktree list` and
+    `git status`.
