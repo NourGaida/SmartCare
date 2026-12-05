@@ -1,5 +1,6 @@
 package com.smartcare.api.ingestion;
 
+import com.smartcare.api.ownership.AssignmentId;
 import com.smartcare.api.persistence.Measurement;
 import com.smartcare.api.persistence.SaveResult;
 import com.smartcare.core.persistence.SchemaNotReadyException;
@@ -10,11 +11,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MeasurementMessageHandlerTest {
 
@@ -300,11 +303,26 @@ class MeasurementMessageHandlerTest {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
+    @Test
+    void assignmentIdIsDerivedFromTheResolvedOwnerOfASavedMeasurement() {
+        store.patientId = "patient-A";
+        String id = handler.assignmentId(IngestionResult.saved(DEVICE_ID, "boot-1", 1));
+        assertEquals(AssignmentId.of(DEVICE_ID, "patient-A"), id);
+        assertTrue(id.startsWith("a1_"));
+    }
+
+    @Test
+    void assignmentIdIsNullForAnUnownedMeasurement() {
+        store.patientId = null;
+        assertNull(handler.assignmentId(IngestionResult.saved(DEVICE_ID, "boot-1", 1)));
+    }
+
     private static final class FakeStore implements MeasurementStore {
 
         private Measurement saved;
         private SaveResult result = SaveResult.SAVED;
         private RuntimeException failure;
+        private String patientId;
 
         @Override
         public SaveResult save(Measurement measurement) {
@@ -313,6 +331,11 @@ class MeasurementMessageHandlerTest {
                 throw failure;
             }
             return result;
+        }
+
+        @Override
+        public Optional<String> storedPatientId(String deviceId, String bootId, long sequence) {
+            return Optional.ofNullable(patientId);
         }
     }
 }

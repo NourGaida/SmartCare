@@ -1,5 +1,6 @@
 package com.smartcare.api.ingestion;
 
+import com.smartcare.api.ownership.AssignmentId;
 import com.smartcare.api.persistence.Measurement;
 import com.smartcare.api.persistence.SaveResult;
 import com.smartcare.core.persistence.SchemaNotReadyException;
@@ -198,6 +199,20 @@ public class MeasurementMessageHandler {
                     + ", sequence=" + sequence + ": " + e.getClass().getSimpleName());
             return IngestionResult.rejected("store_failed", deviceId, sequence);
         }
+    }
+
+    /**
+     * Trusted opaque assignment identity for a persisted measurement, derived from the owner
+     * resolved and stored at save time. Returns {@code null} when the measurement is unowned
+     * or the store does not track ownership.
+     */
+    public String assignmentId(IngestionResult result) {
+        if (store == null || result == null || result.sequence() == null) {
+            return null;
+        }
+        return store.storedPatientId(result.deviceId(), result.bootId(), result.sequence())
+                .map(patientId -> AssignmentId.of(result.deviceId(), patientId))
+                .orElse(null);
     }
 
     private boolean topicMatches(String topic, String deviceId) {

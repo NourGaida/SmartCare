@@ -120,6 +120,13 @@ public class MeasurementRepository implements MeasurementStore {
         return Optional.ofNullable(document).map(MeasurementMapper::fromDocument);
     }
 
+    @Override
+    public Optional<String> storedPatientId(String deviceId, String bootId, long sequence) {
+        // Read back the owner that was resolved and persisted for this exact measurement,
+        // so the assignment identity in the notification matches what was stored.
+        return findByKey(deviceId, bootId, sequence).map(Measurement::patientId);
+    }
+
     // Ownership is fixed at ingestion time, including when a device is later reassigned.
     // Never query with null: MongoDB would also match unowned measurements.
     public List<Measurement> findByPatientId(String patientId) {
