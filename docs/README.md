@@ -75,7 +75,7 @@ The PWAs currently use in-memory demo fixtures. REST and WebSocket integration i
 - [API proposal](../frontends/docs/api-proposal.md)
 - [Access verification](../frontends/docs/access-verification.md)
 
-Historical task prompts are kept verbatim in [`prompts/`](prompts/). They describe the state of the repository at the time they were executed.
+Historical task prompts are kept verbatim in [`prompts/`](prompts/). They describe the state of the repository at the time they were executed. Rules for coding agents working in this repository are in the root CLAUDE.md.
 
 ## HTTPS/PWA rollout index
 

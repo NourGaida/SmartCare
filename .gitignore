@@ -51,3 +51,7 @@ rootCA*
 certs/*
 !certs/README.md
 !certs/.gitkeep
+
+# Claude Code local files (see CLAUDE.md)
+.claude/worktrees/
+.claude/settings.local.json
