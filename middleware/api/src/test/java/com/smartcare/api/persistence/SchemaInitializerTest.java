@@ -3,6 +3,7 @@ package com.smartcare.api.persistence;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.model.IndexOptions;
 import org.bson.Document;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
@@ -16,6 +17,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -116,7 +118,38 @@ class SchemaInitializerTest {
                 .forEach(index -> indexNames.add(index.getString("name")));
 
         assertEquals(1, indexNames.stream().filter("uq_device_boot_sequence"::equals).count());
-        assertEquals(1, indexNames.stream().filter("ix_patient_time"::equals).count());
+        assertEquals(1, indexNames.stream().filter("ix_patient_time_id"::equals).count());
+    }
+
+    @Test
+    void pagingIndexesEndWithIdAndReplaceTheirTwoFieldPrefixes() {
+        // A database created before TASK 04 still has the two-field indexes.
+        database.getCollection("measurements").createIndex(new Document("patientId", 1).append("acquiredAt", -1),
+                new IndexOptions().name("ix_patient_time"));
+        database.getCollection("alerts").createIndex(new Document("patientId", 1).append("confirmedAt", -1),
+                new IndexOptions().name("ix_alert_patient_time"));
+        database.getCollection("ml_predictions").createIndex(new Document("assignmentId", 1).append("createdAt", -1),
+                new IndexOptions().name("ix_prediction_assignment_time"));
+        assertTrue(new SchemaInitializer(database).initialize());
+
+        assertEquals(new Document("patientId", 1).append("acquiredAt", -1).append("_id", -1),
+                keys("measurements", "ix_patient_time_id"));
+        assertEquals(new Document("patientId", 1).append("confirmedAt", -1).append("_id", -1),
+                keys("alerts", "ix_alert_patient_time_id"));
+        assertEquals(new Document("assignmentId", 1).append("createdAt", -1).append("_id", -1),
+                keys("ml_predictions", "ix_prediction_assignment_time_id"));
+        assertNull(keys("measurements", "ix_patient_time"));
+        assertNull(keys("alerts", "ix_alert_patient_time"));
+        assertNull(keys("ml_predictions", "ix_prediction_assignment_time"));
+    }
+
+    private Document keys(String collection, String indexName) {
+        for (Document index : database.getCollection(collection).listIndexes()) {
+            if (indexName.equals(index.getString("name"))) {
+                return index.get("key", Document.class);
+            }
+        }
+        return null;
     }
 
     @Test

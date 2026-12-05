@@ -10,12 +10,17 @@ import com.smartcare.api.ingestion.IngestionCounters;
 import com.smartcare.api.ingestion.MeasurementStore;
 import com.smartcare.api.ownership.OwnershipResolution;
 import com.smartcare.api.ownership.OwnershipResolver;
+import com.smartcare.api.paging.Cursor;
+import com.smartcare.api.paging.Page;
+import com.smartcare.api.paging.PageQuery;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -23,6 +28,8 @@ import java.util.logging.Logger;
 
 import static com.mongodb.client.model.Filters.and;
 import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.gte;
+import static com.mongodb.client.model.Filters.lt;
 import static com.mongodb.client.model.Sorts.ascending;
 import static com.mongodb.client.model.Sorts.descending;
 
@@ -30,6 +37,7 @@ import static com.mongodb.client.model.Sorts.descending;
 public class MeasurementRepository implements MeasurementStore {
 
     private static final Logger LOG = Logger.getLogger(MeasurementRepository.class.getName());
+    static final String TIME = "acquiredAt";
 
     private final MongoCollection<Document> collection;
     private final SchemaInitializer schemaInitializer;
@@ -127,17 +135,45 @@ public class MeasurementRepository implements MeasurementStore {
         return findByKey(deviceId, bootId, sequence).map(Measurement::patientId);
     }
 
-    // Ownership is fixed at ingestion time, including when a device is later reassigned.
-    // Never query with null: MongoDB would also match unowned measurements.
-    public List<Measurement> findByPatientId(String patientId) {
+    /**
+     * One page of a patient's measurements in {@code [from, to)}, newest first, read in the
+     * order of {@code ix_patient_time_id}: at most {@code limit + 1} documents are loaded.
+     * Ownership is fixed at ingestion time, including when a device is later reassigned.
+     */
+    public Page<Measurement> findPage(String patientId, PageQuery query) {
+        List<Bson> filters = windowFilters(patientId, query.from(), query.to());
+        if (query.cursor() != null) {
+            filters.add(query.cursor().olderThan(TIME));
+        }
+        schemaInitializer.ensureReady();
+        List<Document> documents = collection.find(and(filters))
+                .sort(descending(TIME, "_id"))
+                .limit(query.limit() + 1)
+                .into(new ArrayList<>());
+        return Page.of(documents, query.limit(), TIME, MeasurementMapper::fromDocument);
+    }
+
+    /** One page of an export: oldest first in {@code [from, to)}, after {@code after} when given. */
+    public Page<Measurement> exportPage(String patientId, Instant from, Instant to, Cursor after, int size) {
+        List<Bson> filters = windowFilters(patientId, from, to);
+        if (after != null) {
+            filters.add(after.newerThan(TIME));
+        }
+        schemaInitializer.ensureReady();
+        List<Document> documents = collection.find(and(filters))
+                .sort(ascending(TIME, "_id"))
+                .limit(size + 1)
+                .into(new ArrayList<>());
+        return Page.of(documents, size, TIME, MeasurementMapper::fromDocument);
+    }
+
+    // Never query with a null owner: MongoDB would also match unowned measurements.
+    private static List<Bson> windowFilters(String patientId, Instant from, Instant to) {
         if (patientId == null || patientId.isBlank()) {
             throw new IllegalArgumentException("patientId is required");
         }
-        schemaInitializer.ensureReady();
-        return collection.find(eq("patientId", patientId))
-                .sort(ascending("acquiredAt", "deviceId", "bootId", "sequence"))
-                .map(MeasurementMapper::fromDocument)
-                .into(new ArrayList<>());
+        return new ArrayList<>(List.of(eq("patientId", patientId),
+                gte(TIME, Date.from(from)), lt(TIME, Date.from(to))));
     }
 
     public Optional<Measurement> findLatestForPatient(String patientId) {

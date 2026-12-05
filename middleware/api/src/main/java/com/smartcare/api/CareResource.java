@@ -1,6 +1,8 @@
 package com.smartcare.api;
 
 import com.mongodb.MongoException;
+import com.smartcare.api.paging.InvalidQueryException;
+import com.smartcare.api.paging.PageQuery;
 import com.smartcare.api.security.SecurityFilter;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.core.security.Roles;
@@ -24,6 +26,7 @@ import org.bson.Document;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.time.Clock;
 import java.util.Date;
 import java.util.List;
 import java.util.function.Function;
@@ -36,6 +39,8 @@ public class CareResource {
     private final MeasurementRepository measurements;
     private final AlertRepository alerts;
     private final SimulationService simulations;
+    // Package-private, not public: WELD-000075. Tests move "now" to make windows deterministic.
+    Clock clock = Clock.systemUTC();
 
     protected CareResource() { this(null, null, null, null); }
 
@@ -60,21 +65,42 @@ public class CareResource {
 
     @GET
     @Path("patients/{patientId}/measurements")
-    public Response patientMeasurements(@Context HttpServletRequest request, @PathParam("patientId") String patientId) {
+    public Response patientMeasurements(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
+                                        @QueryParam("from") String from, @QueryParam("to") String to,
+                                        @QueryParam("limit") String limit, @QueryParam("cursor") String cursor) {
+        return assigned(request, patientId, session -> {
+            PageQuery query = PageQuery.windowed(from, to, limit, cursor, clock);
+            return ok(PageJson.of("measurements", measurements.findPage(patientId, query), query,
+                    PatientMeasurementsResource::toJson));
+        });
+    }
+
+    @GET
+    @Path("patients/{patientId}/measurements/export")
+    @Produces({MeasurementCsv.MEDIA_TYPE, MediaType.APPLICATION_JSON})
+    public Response exportPatientMeasurements(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
+                                              @QueryParam("from") String from, @QueryParam("to") String to) {
         return assigned(request, patientId, session ->
-                ok(Json.createObjectBuilder().add("measurements", readings(measurements.findByPatientId(patientId)))));
+                MeasurementCsv.response(measurements, patientId, PageQuery.windowed(from, to, null, null, clock)));
     }
 
     @GET
     @Path("patients/{patientId}/alerts")
-    public Response patientAlerts(@Context HttpServletRequest request, @PathParam("patientId") String patientId) {
-        return assigned(request, patientId, session -> alertList(patientId, true));
+    public Response patientAlerts(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
+                                  @QueryParam("status") String status, @QueryParam("from") String from,
+                                  @QueryParam("to") String to, @QueryParam("limit") String limit,
+                                  @QueryParam("cursor") String cursor) {
+        return assigned(request, patientId, session ->
+                alertList(patientId, true, status, PageQuery.optionalWindow(from, to, limit, cursor, clock)));
     }
 
     @GET
     @Path("me/alerts")
-    public Response myAlerts(@Context HttpServletRequest request) {
-        return authorized(request, Roles.PATIENT, session -> alertList(session.userId(), false));
+    public Response myAlerts(@Context HttpServletRequest request, @QueryParam("status") String status,
+                             @QueryParam("from") String from, @QueryParam("to") String to,
+                             @QueryParam("limit") String limit, @QueryParam("cursor") String cursor) {
+        return authorized(request, Roles.PATIENT, session ->
+                alertList(session.userId(), false, status, PageQuery.optionalWindow(from, to, limit, cursor, clock)));
     }
 
     @GET
@@ -166,10 +192,12 @@ public class CareResource {
     }
 
     private JsonObject patientSummary(CareRepository.Patient patient) {
+        // Both counts are the size of the status=open list (AlertRepository.openCondition).
+        long open = alerts.countOpen(patient.id());
         var item = Json.createObjectBuilder().add("id", patient.id()).add("name", patient.name())
                 .add("devices", devices(patient.id(), true))
-                .add("openAlerts", alerts.countOpen(patient.id()))
-                .add("needsAcknowledgement", alerts.countUnacknowledged(patient.id()));
+                .add("openAlerts", open)
+                .add("needsAcknowledgement", open);
         measurements.findLatestForPatient(patient.id())
                 .ifPresentOrElse(reading -> item.add("latest", PatientMeasurementsResource.toJson(reading)),
                         () -> item.addNull("latest"));
@@ -186,10 +214,18 @@ public class CareResource {
         return rows;
     }
 
-    private Response alertList(String patientId, boolean staff) {
-        var rows = Json.createArrayBuilder();
-        alerts.forPatient(patientId).forEach(row -> rows.add(alert(row, staff)));
-        return ok(Json.createObjectBuilder().add("alerts", rows));
+    /** {@code status=open}: every open alert, no window. Otherwise the capped list, window optional. */
+    private Response alertList(String patientId, boolean staff, String status, PageQuery query) {
+        boolean openOnly = switch (status == null || status.isBlank() ? "all" : status.strip()) {
+            case "all" -> false;
+            case "open" -> true;
+            default -> throw new InvalidQueryException("invalid_status", "status must be open or all.");
+        };
+        if (openOnly && query.hasWindow()) {
+            throw new InvalidQueryException("invalid_window", "status=open lists every open alert and takes no from or to.");
+        }
+        return ok(PageJson.of("alerts", alerts.page(patientId, openOnly, query), query, row -> alert(row, staff))
+                .add("status", openOnly ? "open" : "all"));
     }
 
     private static JsonObject alert(Document alert, boolean staff) {
@@ -235,6 +271,8 @@ public class CareResource {
             return operation.apply(session);
         } catch (MongoException | SchemaNotReadyException e) {
             return error(503, "care_unavailable", "The care workspace is unavailable. Please try again.");
+        } catch (InvalidQueryException e) {
+            return error(400, e.code(), e.getMessage());
         } catch (JsonException | ClassCastException e) {
             return error(400, "invalid_request", "Invalid request.");
         }

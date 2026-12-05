@@ -7,6 +7,7 @@ import com.mongodb.MongoClientSettings;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
+import com.smartcare.api.paging.PageQuery;
 import com.smartcare.api.security.IdentityVerifier;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.api.persistence.Measurement;
@@ -28,7 +29,9 @@ import org.junit.jupiter.api.*;
 import java.io.StringReader;
 import java.lang.reflect.Proxy;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -79,6 +82,8 @@ class PatientMeasurementsResourceTest {
         schema.ensureReady();
         measurements = new MeasurementRepository(provider, schema, null, null);
         resource = new PatientMeasurementsResource(measurements);
+        // The fixtures are inside the default window: the last 24 h before this "now".
+        resource.clock = Clock.fixed(Instant.parse("2026-11-17T13:00:00Z"), ZoneOffset.UTC);
         iamSessions.clear();
         filter = new SecurityFilter();
         filter.setVerifier(sessionId -> iamSessions.containsKey(sessionId)
@@ -119,12 +124,16 @@ class PatientMeasurementsResourceTest {
         var bRows = b.getJsonArray("measurements");
         assertEquals(2, aRows.size());
         assertEquals(2, bRows.size());
-        assertEquals(List.of(71, 74), aRows.stream().map(v -> v.asJsonObject().getInt("heartRate")).toList());
-        assertEquals("2026-11-17T12:00:02Z", bRows.getJsonObject(0).getString("acquiredAtUtc"));
-        assertEquals(72, bRows.getJsonObject(0).getInt("heartRate"));
-        assertEquals("2026-11-17T12:00:04Z", aRows.getJsonObject(1).getString("acquiredAtUtc"));
+        // Newest first.
+        assertEquals(List.of(74, 71), aRows.stream().map(v -> v.asJsonObject().getInt("heartRate")).toList());
+        assertEquals("2026-11-17T12:00:02Z", bRows.getJsonObject(1).getString("acquiredAtUtc"));
+        assertEquals(72, bRows.getJsonObject(1).getInt("heartRate"));
+        assertEquals("2026-11-17T12:00:04Z", aRows.getJsonObject(0).getString("acquiredAtUtc"));
         assertFalse(a.toString().contains("no_finger"));
-        JsonObject invalid = bRows.getJsonObject(1);
+        assertEquals("2026-11-16T13:00:00Z", a.getJsonObject("window").getString("from"));
+        assertEquals("2026-11-17T13:00:00Z", a.getJsonObject("window").getString("to"));
+        assertTrue(a.isNull("nextCursor"));
+        JsonObject invalid = bRows.getJsonObject(0);
         assertTrue(invalid.isNull("heartRate"));
         assertTrue(invalid.isNull("spo2"));
         assertEquals("invalid", invalid.getString("quality"));
@@ -183,9 +192,11 @@ class PatientMeasurementsResourceTest {
     @Test
     void resourceFailsClosedWithoutTheFilterSessionAndRepositoryRejectsEmptyOwners() {
         Request request = new Request(patientA, "patient-A");
-        assertEquals(401, resource.get(request.servlet).getStatus());
-        assertThrows(IllegalArgumentException.class, () -> measurements.findByPatientId(null));
-        assertThrows(IllegalArgumentException.class, () -> measurements.findByPatientId(" "));
+        assertEquals(401, resource.get(request.servlet, null, null, null, null).getStatus());
+        assertEquals(401, resource.export(request.servlet, null, null).getStatus());
+        PageQuery query = PageQuery.windowed(null, null, null, null, Clock.systemUTC());
+        assertThrows(IllegalArgumentException.class, () -> measurements.findPage(null, query));
+        assertThrows(IllegalArgumentException.class, () -> measurements.findPage(" ", query));
     }
 
     @Test
@@ -195,7 +206,7 @@ class PatientMeasurementsResourceTest {
         MongoProvider unreachable = new MongoProvider("mongodb://127.0.0.1:1", 200);
         try {
             var repository = new MeasurementRepository(unreachable, new SchemaInitializer(unreachable), null, null);
-            Response response = new PatientMeasurementsResource(repository).get(request.servlet);
+            Response response = new PatientMeasurementsResource(repository).get(request.servlet, null, null, null, null);
             assertEquals(503, response.getStatus());
             assertEquals("measurements_unavailable", parse(response).getString("error"));
             assertFalse(parse(response).containsKey("measurements"));
@@ -207,7 +218,7 @@ class PatientMeasurementsResourceTest {
     private Response get(String cookie, String forgedPatient) throws Exception {
         Request request = new Request(cookie, forgedPatient);
         filter.filter(request.context);
-        return request.aborted == null ? resource.get(request.servlet) : request.aborted;
+        return request.aborted == null ? resource.get(request.servlet, null, null, null, null) : request.aborted;
     }
 
     private static JsonObject body(Response response) {
