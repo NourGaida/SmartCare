@@ -5,6 +5,7 @@ import com.mongodb.MongoClientSettings;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
+import com.smartcare.api.audit.AuditTrail;
 import com.smartcare.api.paging.Page;
 import com.smartcare.api.paging.PageQuery;
 import com.smartcare.api.persistence.AlertRepository;
@@ -94,7 +95,8 @@ class BoundedReadsTest {
         SchemaInitializer schema = new SchemaInitializer(provider);
         schema.ensureReady();
         measurements = new MeasurementRepository(provider, schema, null, null);
-        care = new CareResource(new CareRepository(database), measurements, new AlertRepository(database), null);
+        care = new CareResource(new CareRepository(database), measurements, new AlertRepository(database), null,
+                new AuditTrail(database));
         care.clock = Clock.fixed(NOW, ZoneOffset.UTC);
         mine = new PatientMeasurementsResource(measurements);
         mine.clock = care.clock;

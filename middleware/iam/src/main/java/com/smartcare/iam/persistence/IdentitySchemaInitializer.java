@@ -8,6 +8,7 @@ import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.ValidationAction;
 import com.mongodb.client.model.ValidationLevel;
 import com.mongodb.client.model.ValidationOptions;
+import com.smartcare.core.audit.AuditCollection;
 import com.smartcare.core.persistence.CollectionNames;
 import com.smartcare.core.persistence.MongoProvider;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -68,6 +69,8 @@ public class IdentitySchemaInitializer {
             MongoCollection<Document> users = database.getCollection(CollectionNames.USERS);
             users.createIndex(new Document("userId", 1), new IndexOptions().unique(true).name("uq_user_id"));
             users.createIndex(new Document("email", 1), new IndexOptions().unique(true).name("uq_user_email"));
+            // Both WARs write audit_events (insert only); both make sure it exists (ADR-0015).
+            AuditCollection.ensure(database);
             ready.set(true);
             return true;
         } catch (RuntimeException e) {

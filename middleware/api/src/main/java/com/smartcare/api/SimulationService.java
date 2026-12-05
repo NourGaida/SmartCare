@@ -41,7 +41,13 @@ public class SimulationService {
         return scenario != null && READING_COUNTS.containsKey(scenario);
     }
 
-    public synchronized String start(String patientId, String deviceId, String scenario) throws IOException {
+    /**
+     * Starts a scenario. {@code beforeLaunch} runs once every check has passed and before
+     * anything is recorded or launched: the caller writes its audit event there, and an
+     * exception it throws stops the start.
+     */
+    public synchronized String start(String patientId, String deviceId, String scenario, Runnable beforeLaunch)
+            throws IOException {
         if (!accepts(scenario) || !deviceId.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,79}")) {
             throw new IllegalArgumentException("Unsupported device or scenario");
         }
@@ -52,6 +58,7 @@ public class SimulationService {
         Path python = executable("SMARTCARE_SIMULATOR_PYTHON");
         Path script = executable("SMARTCARE_SIMULATOR_SCRIPT");
         String port = System.getenv().getOrDefault("SMARTCARE_SIMULATOR_PORT", "1883");
+        beforeLaunch.run();
         String id = UUID.randomUUID().toString();
         runs.start(id, patientId, deviceId, scenario, READING_COUNTS.get(scenario), Instant.now());
         Process process;

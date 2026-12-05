@@ -1,13 +1,18 @@
 package com.smartcare.api.security;
 
+import com.smartcare.api.audit.AuditFilter;
+import com.smartcare.api.audit.AuditTrail;
 import com.smartcare.api.security.ApiAuthorizationMatrix.Call;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.core.security.SecurityContract;
+import com.smartcare.core.web.RequestContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.CookieParam;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.container.ContainerResponseContext;
+import jakarta.ws.rs.container.ResourceInfo;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.Cookie;
 import jakarta.ws.rs.core.Response;
@@ -24,13 +29,15 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Sends one request the way RESTEasy does on the API WAR, without a server: SecurityFilter
- * first, then the resource method found by {@link RouteCatalog}, with its path, query, header,
- * cookie and body parameters bound by name. Undeclared query parameters are not bound, as in
+ * Sends one request the way RESTEasy does on the API WAR, without a server: a request context
+ * with a new request ID (as RequestIdFilter opens), SecurityFilter, the resource method found by
+ * {@link RouteCatalog} with its path, query, header, cookie and body parameters bound by name,
+ * then AuditFilter, which also sees the requests SecurityFilter aborted. Undeclared query parameters are not bound, as in
  * JAX-RS. A parameter kind the dispatcher cannot bind fails the test instead of being skipped.
  */
 final class ApiDispatcher {
@@ -38,7 +45,7 @@ final class ApiDispatcher {
     record Caller(String label, String sessionId, String csrfToken) {
     }
 
-    record Result(int status, String body) {
+    record Result(int status, String body, String requestId) {
     }
 
     static final Caller ANONYMOUS = new Caller("anonymous", null, null);
@@ -47,9 +54,16 @@ final class ApiDispatcher {
     private final Map<String, Method> routes;
     private final Map<Class<?>, Object> resources = new HashMap<>();
     private final SecurityFilter filter = new SecurityFilter();
+    private final AuditFilter audit;
+    private Method current;
 
-    ApiDispatcher(Map<String, Method> routes, Map<String, AuthenticatedIdentity> sessions, Object... resources) {
+    ApiDispatcher(Map<String, Method> routes, Map<String, AuthenticatedIdentity> sessions, AuditTrail trail,
+                  Object... resources) {
         this.routes = routes;
+        this.audit = new AuditFilter(trail, new ResourceInfo() {
+            @Override public Method getResourceMethod() { return current; }
+            @Override public Class<?> getResourceClass() { return current.getDeclaringClass(); }
+        });
         for (Object resource : resources) {
             this.resources.put(resourceClass(resource.getClass()), resource);
         }
@@ -69,7 +83,18 @@ final class ApiDispatcher {
         if (method == null) {
             throw new IllegalStateException("No such route in the code: " + route);
         }
-        var ctx = new SecurityFilterTest.TestCtx(expand(RouteCatalog.template(route), call.path()), RouteCatalog.verb(route));
+        String requestId = UUID.randomUUID().toString();
+        try (RequestContext.Scope scope = RequestContext.open(requestId, null)) {
+            current = method;
+            var ctx = new SecurityFilterTest.TestCtx(expand(RouteCatalog.template(route), call.path()), RouteCatalog.verb(route));
+            call.path().forEach(ctx.pathParameters::putSingle);
+            Result result = dispatch(method, ctx, caller, call, csrfHeader);
+            audit.filter(ctx, response(result.status()));
+            return new Result(result.status(), result.body(), requestId);
+        }
+    }
+
+    private Result dispatch(Method method, SecurityFilterTest.TestCtx ctx, Caller caller, Call call, String csrfHeader) {
         if (caller.sessionId() != null) {
             ctx.cookie(caller.sessionId());
         }
@@ -78,7 +103,7 @@ final class ApiDispatcher {
         }
         filter.filter(ctx);
         if (ctx.aborted) {
-            return new Result(ctx.abortStatus, String.valueOf(ctx.abortEntity));
+            return new Result(ctx.abortStatus, String.valueOf(ctx.abortEntity), null);
         }
         Object resource = resources.get(method.getDeclaringClass());
         if (resource == null) {
@@ -86,10 +111,10 @@ final class ApiDispatcher {
         }
         try {
             Response response = (Response) method.invoke(resource, arguments(method, ctx, call));
-            return new Result(response.getStatus(), body(response));
+            return new Result(response.getStatus(), body(response), null);
         } catch (InvocationTargetException e) {
             // RESTEasy would answer 500: record it as such so the matrix reports the route.
-            return new Result(500, String.valueOf(e.getCause()));
+            return new Result(500, String.valueOf(e.getCause()), null);
         } catch (IllegalAccessException e) {
             throw new IllegalStateException(e);
         }
@@ -126,6 +151,14 @@ final class ApiDispatcher {
             }
         }
         return arguments;
+    }
+
+    private static ContainerResponseContext response(int status) {
+        return (ContainerResponseContext) Proxy.newProxyInstance(ContainerResponseContext.class.getClassLoader(),
+                new Class<?>[] {ContainerResponseContext.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("getStatus")) return status;
+                    throw new UnsupportedOperationException(method.getName());
+                });
     }
 
     /** JAX-RS request properties are servlet request attributes on WildFly. */

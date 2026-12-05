@@ -1,6 +1,7 @@
 package com.smartcare.api;
 
 import com.mongodb.MongoException;
+import com.smartcare.api.audit.Audited;
 import com.smartcare.api.paging.InvalidQueryException;
 import com.smartcare.api.paging.PageQuery;
 import com.smartcare.api.security.SecurityFilter;
@@ -41,6 +42,7 @@ public class PatientMeasurementsResource {
     }
 
     @GET
+    @Audited(value = "measurements.read", self = true, allowed = false)
     public Response get(@Context HttpServletRequest request, @QueryParam("from") String from,
                         @QueryParam("to") String to, @QueryParam("limit") String limit,
                         @QueryParam("cursor") String cursor) {
@@ -53,6 +55,7 @@ public class PatientMeasurementsResource {
 
     @GET
     @Path("/export")
+    @Audited(value = "measurements.export", self = true)
     @Produces({MeasurementCsv.MEDIA_TYPE, MediaType.APPLICATION_JSON})
     public Response export(@Context HttpServletRequest request, @QueryParam("from") String from,
                            @QueryParam("to") String to) {

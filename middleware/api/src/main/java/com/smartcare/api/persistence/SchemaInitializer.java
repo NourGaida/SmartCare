@@ -1,6 +1,7 @@
 package com.smartcare.api.persistence;
 
 import com.smartcare.core.persistence.SchemaNotReadyException;
+import com.smartcare.core.audit.AuditCollection;
 import com.smartcare.core.persistence.CollectionNames;
 import com.smartcare.core.persistence.MongoProvider;
 
@@ -97,6 +98,8 @@ public class SchemaInitializer {
             ensureCollection(database, ASSIGNMENTS, assignmentsValidator(), assignmentsIndexes());
             ensureCollection(database, ML_PREDICTIONS, mlPredictionsValidator(), mlPredictionsIndexes());
             ensureIndexes(database.getCollection(ALERTS), ALERTS, alertsIndexes());
+            // Both WARs write audit_events (insert only); both make sure it exists (ADR-0015).
+            AuditCollection.ensure(database);
             for (String[] replaced : REPLACED_INDEXES) {
                 dropIndexIfPresent(database.getCollection(replaced[0]), replaced[1]);
             }

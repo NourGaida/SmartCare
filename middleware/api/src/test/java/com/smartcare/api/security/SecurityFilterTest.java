@@ -127,6 +127,7 @@ class SecurityFilterTest {
         boolean aborted; int abortStatus; Object abortEntity; final String path; final String method;
         final Map<String, Cookie> cookies = new HashMap<>(); final Map<String, Object> props = new HashMap<>();
         final MultivaluedHashMap<String, String> headers = new MultivaluedHashMap<>();
+        final MultivaluedHashMap<String, String> pathParameters = new MultivaluedHashMap<>();
         TestCtx(String path, String method){ this.path=path; this.method=method; }
         TestCtx cookie(String value){ cookies.put("SMARTCARE_SESSION", new Cookie("SMARTCARE_SESSION", value)); return this; }
         @Override public Object getProperty(String name){ return props.get(name); }
@@ -144,8 +145,8 @@ class SecurityFilterTest {
             @Override public UriBuilder getAbsolutePathBuilder(){ return UriBuilder.fromUri(getAbsolutePath()); }
             @Override public URI getBaseUri(){ return URI.create("http://localhost/smartcare/api/"); }
             @Override public UriBuilder getBaseUriBuilder(){ return UriBuilder.fromUri(getBaseUri()); }
-            @Override public MultivaluedMap<String,String> getPathParameters(){ return new MultivaluedHashMap<>(); }
-            @Override public MultivaluedMap<String,String> getPathParameters(boolean decode){ return new MultivaluedHashMap<>(); }
+            @Override public MultivaluedMap<String,String> getPathParameters(){ return pathParameters; }
+            @Override public MultivaluedMap<String,String> getPathParameters(boolean decode){ return pathParameters; }
             @Override public MultivaluedMap<String,String> getQueryParameters(){ return new MultivaluedHashMap<>(); }
             @Override public MultivaluedMap<String,String> getQueryParameters(boolean decode){ return new MultivaluedHashMap<>(); }
             @Override public List<String> getMatchedURIs(){ return List.of(); }

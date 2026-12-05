@@ -1,12 +1,16 @@
 package com.smartcare.api.security;
 
 import com.smartcare.api.CareResource;
+import com.smartcare.api.audit.Audited;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Response;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -28,6 +32,29 @@ class ApiRouteGuardTest {
                 "Rows in ApiAuthorizationMatrix with no route in the code: remove or rename them.");
         assertEquals(matrix.size(), ApiAuthorizationMatrix.ROUTES.size(), "A route is listed twice in the matrix.");
         assertTrue(code.size() >= 17, "Route discovery found too few routes: " + code);
+    }
+
+    @Test
+    void everyRouteDeclaresTheAuditOfItsMatrixRow() {
+        Map<String, Method> code = RouteCatalog.discover(CareResource.class);
+        List<String> problems = new ArrayList<>();
+        for (ApiAuthorizationMatrix.Route row : ApiAuthorizationMatrix.ROUTES) {
+            Method method = code.get(row.key());
+            if (method == null) {
+                continue; // reported by the test above
+            }
+            Audited audited = method.getAnnotation(Audited.class);
+            String found = audited == null ? "not audited"
+                    : audited.value() + (audited.allowed() ? ", every call" : ", refusals only")
+                    + (audited.self() ? ", caller is the target" : "");
+            String expected = row.action() == null ? "not audited"
+                    : row.action() + (row.audit() == ApiAuthorizationMatrix.Audit.EVERY_CALL ? ", every call" : ", refusals only")
+                    + (row.access() == ApiAuthorizationMatrix.Access.PATIENT_SELF ? ", caller is the target" : "");
+            if (!found.equals(expected)) {
+                problems.add(row.key() + ": the matrix expects " + expected + ", @Audited says " + found);
+            }
+        }
+        assertEquals(List.of(), problems);
     }
 
     @Test

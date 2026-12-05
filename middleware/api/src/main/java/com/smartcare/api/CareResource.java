@@ -1,6 +1,10 @@
 package com.smartcare.api;
 
 import com.mongodb.MongoException;
+import com.smartcare.api.audit.AuditTrail;
+import com.smartcare.api.audit.Audited;
+import com.smartcare.core.audit.AuditEvent;
+import com.smartcare.core.audit.AuditUnavailableException;
 import com.smartcare.api.paging.InvalidQueryException;
 import com.smartcare.api.paging.PageQuery;
 import com.smartcare.api.security.SecurityFilter;
@@ -35,26 +39,32 @@ import java.util.function.Function;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 public class CareResource {
+    static final String ACKNOWLEDGE = "alert.acknowledge";
+    static final String START_SIMULATION = "simulation.start";
+
     private final CareRepository care;
     private final MeasurementRepository measurements;
     private final AlertRepository alerts;
     private final SimulationService simulations;
+    private final AuditTrail audit;
     // Package-private, not public: WELD-000075. Tests move "now" to make windows deterministic.
     Clock clock = Clock.systemUTC();
 
-    protected CareResource() { this(null, null, null, null); }
+    protected CareResource() { this(null, null, null, null, null); }
 
     @Inject
     public CareResource(CareRepository care, MeasurementRepository measurements,
-                        AlertRepository alerts, SimulationService simulations) {
+                        AlertRepository alerts, SimulationService simulations, AuditTrail audit) {
         this.care = care;
         this.measurements = measurements;
         this.alerts = alerts;
         this.simulations = simulations;
+        this.audit = audit;
     }
 
     @GET
     @Path("patients")
+    @Audited(value = "patients.list", target = "patients", id = "")
     public Response patients(@Context HttpServletRequest request) {
         return authorized(request, Roles.PROFESSIONAL, session -> {
             var patients = Json.createArrayBuilder();
@@ -65,6 +75,7 @@ public class CareResource {
 
     @GET
     @Path("patients/{patientId}/measurements")
+    @Audited("measurements.read")
     public Response patientMeasurements(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
                                         @QueryParam("from") String from, @QueryParam("to") String to,
                                         @QueryParam("limit") String limit, @QueryParam("cursor") String cursor) {
@@ -77,6 +88,7 @@ public class CareResource {
 
     @GET
     @Path("patients/{patientId}/measurements/export")
+    @Audited("measurements.export")
     @Produces({MeasurementCsv.MEDIA_TYPE, MediaType.APPLICATION_JSON})
     public Response exportPatientMeasurements(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
                                               @QueryParam("from") String from, @QueryParam("to") String to) {
@@ -86,6 +98,7 @@ public class CareResource {
 
     @GET
     @Path("patients/{patientId}/alerts")
+    @Audited("alerts.read")
     public Response patientAlerts(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
                                   @QueryParam("status") String status, @QueryParam("from") String from,
                                   @QueryParam("to") String to, @QueryParam("limit") String limit,
@@ -96,6 +109,7 @@ public class CareResource {
 
     @GET
     @Path("me/alerts")
+    @Audited(value = "alerts.read", self = true, allowed = false)
     public Response myAlerts(@Context HttpServletRequest request, @QueryParam("status") String status,
                              @QueryParam("from") String from, @QueryParam("to") String to,
                              @QueryParam("limit") String limit, @QueryParam("cursor") String cursor) {
@@ -105,12 +119,14 @@ public class CareResource {
 
     @GET
     @Path("me/latest-simulation")
+    @Audited(value = "simulation.read", self = true, allowed = false)
     public Response myLatestSimulation(@Context HttpServletRequest request) {
         return authorized(request, Roles.PATIENT, session -> latestSimulation(session.userId(), null));
     }
 
     @GET
     @Path("patients/{patientId}/latest-simulation")
+    @Audited("simulation.read")
     public Response patientLatestSimulation(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
                                             @QueryParam("deviceId") String deviceId) {
         return assigned(request, patientId, session -> latestSimulation(patientId, deviceId));
@@ -118,6 +134,7 @@ public class CareResource {
 
     @GET
     @Path("me/devices")
+    @Audited(value = "devices.read", self = true, allowed = false)
     public Response myDevices(@Context HttpServletRequest request) {
         return authorized(request, Roles.PATIENT, session ->
                 ok(Json.createObjectBuilder().add("devices", devices(session.userId(), false))));
@@ -125,6 +142,7 @@ public class CareResource {
 
     @POST
     @Path("patients/{patientId}/alerts/{alertId}/acknowledgements")
+    @Audited(value = ACKNOWLEDGE, target = "alert", id = "alertId")
     public Response acknowledge(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
                                 @PathParam("alertId") String alertId, String body) {
         return assigned(request, patientId, session -> {
@@ -132,6 +150,12 @@ public class CareResource {
             if (note.isEmpty() || note.length() > 500) {
                 return error(400, "invalid_note", "Enter an acknowledgement note of 1 to 500 characters.");
             }
+            if (alerts.find(patientId, alertId).isEmpty()) {
+                return error(404, "not_found", "Alert not found.");
+            }
+            // Write-ahead: no audit event, no acknowledgement (503).
+            audit.require(request, AuditEvent.builder(AuditEvent.API, ACKNOWLEDGE).actor(session)
+                    .target("alert", alertId, patientId).build(200));
             return alerts.acknowledge(patientId, alertId, session.userId(), note)
                     .map(row -> json(200, alert(row, true)))
                     .orElseGet(() -> error(404, "not_found", "Alert not found."));
@@ -140,6 +164,7 @@ public class CareResource {
 
     @POST
     @Path("patients/{patientId}/simulations")
+    @Audited(START_SIMULATION)
     public Response startSimulation(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
                                     String body) {
         return assigned(request, patientId, session -> {
@@ -153,7 +178,10 @@ public class CareResource {
                     .anyMatch(device -> device.simulationEnabled() && device.id().equals(deviceId));
             if (!enabled) return error(403, "forbidden", "Simulation is unavailable for this device.");
             try {
-                String id = simulations.start(patientId, deviceId, scenario);
+                // Write-ahead, once the service has accepted the start: no audit event, no run (503).
+                String id = simulations.start(patientId, deviceId, scenario, () ->
+                        audit.require(request, AuditEvent.builder(AuditEvent.API, START_SIMULATION).actor(session)
+                                .target("patient", patientId, patientId).build(202)));
                 return json(202, Json.createObjectBuilder().add("id", id).build());
             } catch (SimulationService.BusyException e) {
                 return error(409, "simulation_busy", "A scenario is still active. Try again shortly.");
@@ -165,6 +193,7 @@ public class CareResource {
 
     @GET
     @Path("patients/{patientId}/simulations/{id}")
+    @Audited(value = "simulation.read", target = "simulation", id = "id")
     public Response simulation(@Context HttpServletRequest request, @PathParam("patientId") String patientId,
                                @PathParam("id") String id) {
         return assigned(request, patientId, session -> {
@@ -273,6 +302,8 @@ public class CareResource {
             return error(503, "care_unavailable", "The care workspace is unavailable. Please try again.");
         } catch (InvalidQueryException e) {
             return error(400, e.code(), e.getMessage());
+        } catch (AuditUnavailableException e) {
+            return error(503, AuditUnavailableException.CODE, AuditUnavailableException.MESSAGE);
         } catch (JsonException | ClassCastException e) {
             return error(400, "invalid_request", "Invalid request.");
         }

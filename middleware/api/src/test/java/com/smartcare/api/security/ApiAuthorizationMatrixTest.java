@@ -12,6 +12,7 @@ import com.smartcare.api.IngestionHealthSource;
 import com.smartcare.api.MyPredictionsResource;
 import com.smartcare.api.PatientMeasurementsResource;
 import com.smartcare.api.SimulationService;
+import com.smartcare.api.audit.AuditTrail;
 import com.smartcare.api.ingestion.IngestionCounters;
 import com.smartcare.api.ownership.AssignmentId;
 import com.smartcare.api.persistence.AlertRepository;
@@ -29,6 +30,7 @@ import com.smartcare.api.security.ApiAuthorizationMatrix.Probe;
 import com.smartcare.api.security.ApiAuthorizationMatrix.Route;
 import com.smartcare.api.security.ApiDispatcher.Caller;
 import com.smartcare.api.security.ApiDispatcher.Result;
+import com.smartcare.core.audit.AuditCollection;
 import com.smartcare.core.persistence.MongoProvider;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.core.security.Roles;
@@ -44,13 +46,17 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static com.mongodb.client.model.Filters.and;
 import static com.mongodb.client.model.Filters.eq;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
@@ -80,6 +86,12 @@ class ApiAuthorizationMatrixTest {
     private final List<String> lines = new ArrayList<>();
     private final List<String> failures = new ArrayList<>();
     private ApiDispatcher api;
+    private AuditTrail audit;
+    private MongoProvider provider;
+    private SchemaInitializer schema;
+    private MeasurementRepository measurements;
+    private MlPredictionRepository predictions;
+    private Map<String, AuthenticatedIdentity> sessions;
     private RecordingSimulations simulations;
 
     @BeforeAll
@@ -119,12 +131,44 @@ class ApiAuthorizationMatrixTest {
         assertNull(database.getCollection(AlertRepository.COLLECTION).find(eq("_id", B.alertId())).first()
                 .getDate("acknowledgedAt"), "B's alert was acknowledged");
         assertEquals(List.of(A.patientId() + "/" + A.deviceId()), simulations.started.stream().distinct().toList());
+        checkStoredEvents();
         lines.forEach(line -> System.out.println("TASK04-MATRIX | " + line));
         System.out.println("TASK04-MATRIX-SUMMARY api routes=" + ApiAuthorizationMatrix.ROUTES.size()
-                + " cases=" + lines.size() + " failures=" + failures.size());
+                + " cases=" + lines.size() + " failures=" + failures.size()
+                + " auditEvents=" + database.getCollection(AuditCollection.NAME).countDocuments());
         if (!failures.isEmpty()) {
             fail(failures.size() + " authorization case(s) failed:\n" + String.join("\n", failures));
         }
+    }
+
+    @Test
+    void anAuditFailureFailsAStateChangeButNotARead() {
+        seed();
+        MongoClient closed = MongoClients.create("mongodb://localhost:27017");
+        closed.close();
+        AuditTrail broken = new AuditTrail(closed.getDatabase(database.getName()));
+        ApiDispatcher failing = dispatcher(broken);
+
+        Result read = failing.send("GET patients/{patientId}/measurements", PRO_P,
+                new Call(Map.of("patientId", A.patientId()), Map.of(), null));
+        assertEquals(200, read.status(), read.body());
+        assertTrue(read.body().contains(A.deviceId()));
+        assertEquals(1, broken.failures(), "the failed read event is counted");
+
+        Result acknowledge = failing.send("POST patients/{patientId}/alerts/{alertId}/acknowledgements", PRO_P,
+                new Call(Map.of("patientId", A.patientId(), "alertId", A.alertId()), Map.of(), ApiAuthorizationMatrix.NOTE));
+        assertEquals(503, acknowledge.status());
+        assertTrue(acknowledge.body().contains("audit_unavailable"), acknowledge.body());
+        assertNull(database.getCollection(AlertRepository.COLLECTION).find(eq("_id", A.alertId())).first()
+                .getDate("acknowledgedAt"), "the alert was acknowledged without an audit event");
+
+        Result start = failing.send("POST patients/{patientId}/simulations", PRO_P, new Call(Map.of("patientId", A.patientId()),
+                Map.of(), "{\"deviceId\":\"" + A.deviceId() + "\",\"scenario\":\"normal\"}"));
+        assertEquals(503, start.status());
+        assertTrue(simulations.started.isEmpty(), "a simulation started without an audit event");
+        // Each write-ahead failure, then the 503 the response filter tried to record: 1 + 2 + 2.
+        assertEquals(5, broken.failures());
+        assertEquals(0, database.getCollection(AuditCollection.NAME).countDocuments());
     }
 
     private void patientSelf(Route route) {
@@ -157,10 +201,9 @@ class ApiAuthorizationMatrixTest {
         expect(route, "professional P on B's data", PRO_P, route.target().apply(B), 403, null, B.markers());
         expect(route, "professional Q on A's data", PRO_Q, route.target().apply(A), 403, null, both());
         if (route.writes()) {
-            record(route, "professional P, no CSRF header", 403,
-                    api.send(route.key(), PRO_P, route.target().apply(A), null), null, both());
-            record(route, "professional P, Q's CSRF token", 403,
-                    api.send(route.key(), PRO_P, route.target().apply(A), PRO_Q.csrfToken()), null, both());
+            expect(route, "professional P, no CSRF header", PRO_P, route.target().apply(A), null, 403, null, both());
+            expect(route, "professional P, Q's CSRF token", PRO_P, route.target().apply(A), PRO_Q.csrfToken(), 403,
+                    null, both());
         }
         for (Probe probe : route.probes()) {
             expect(route, probe.name(), PRO_P, probe.call().apply(A, B), probe.expected(), null, B.markers());
@@ -184,20 +227,73 @@ class ApiAuthorizationMatrixTest {
     }
 
     private void expect(Route route, String name, Caller caller, Call call, int status, String present, List<String> absent) {
-        record(route, name, status, api.send(route.key(), caller, call), present, absent);
+        expect(route, name, caller, call, caller.csrfToken(), status, present, absent);
     }
 
-    private void record(Route route, String name, int status, Result result, String present, List<String> absent) {
+    private void expect(Route route, String name, Caller caller, Call call, String csrfHeader, int status, String present,
+                        List<String> absent) {
+        Result result = api.send(route.key(), caller, call, csrfHeader);
         List<String> problems = new ArrayList<>();
         if (result.status() != status) problems.add("status " + result.status());
         if (present != null && !result.body().contains(present)) problems.add("missing " + present);
         for (String marker : absent) {
             if (result.body().contains(marker)) problems.add("leaks " + marker);
         }
-        String line = route.key() + " | " + name + " | expected " + status + " | got " + result.status() + " | "
-                + (problems.isEmpty() ? "pass" : "FAIL " + String.join(", ", problems));
+        int events = checkAudit(route, caller, call, status, result, problems);
+        String line = route.key() + " | " + name + " | expected " + status + " | got " + result.status()
+                + " | audit events " + events + " | " + (problems.isEmpty() ? "pass" : "FAIL " + String.join(", ", problems));
         lines.add(line);
         if (!problems.isEmpty()) failures.add(line + " | body " + result.body());
+    }
+
+    /** The request wrote exactly the events its row expects, about the right actor and patient. */
+    private int checkAudit(Route route, Caller caller, Call call, int status, Result result, List<String> problems) {
+        List<Document> events = database.getCollection(AuditCollection.NAME).find(eq("requestId", result.requestId()))
+                .into(new ArrayList<>());
+        int expected = route.events(status);
+        if (events.size() != expected) {
+            problems.add(events.size() + " audit events instead of " + expected);
+            return events.size();
+        }
+        if (expected == 0) {
+            return 0;
+        }
+        Document event = events.get(0);
+        AuthenticatedIdentity identity = caller.sessionId() == null ? null : sessions.get(caller.sessionId());
+        String userId = identity == null ? null : identity.userId();
+        String patientId = switch (route.access()) {
+            case ASSIGNED -> call.path().get("patientId");
+            case PATIENT_SELF -> identity != null && Roles.PATIENT.equals(identity.role()) ? userId : null;
+            default -> null;
+        };
+        Document actor = event.get("actor", Document.class);
+        Document target = event.get("target", Document.class);
+        if (!route.action().equals(event.getString("action"))) problems.add("audit action " + event.getString("action"));
+        if (event.getInteger("status") != result.status()) problems.add("audit status " + event.getInteger("status"));
+        if (!Objects.equals(userId, actor.getString("userId"))) problems.add("audit actor " + actor.getString("userId"));
+        if (!Objects.equals(patientId, target.getString("patientId"))) problems.add("audit patient " + target.getString("patientId"));
+        if (!"api".equals(event.getString("service")) || !"web".equals(event.getString("client"))) {
+            problems.add("audit service or client " + event.getString("service") + "/" + event.getString("client"));
+        }
+        return 1;
+    }
+
+    /** Every stored event holds the schema fields only: no measurement value, note, session ID or token. */
+    private void checkStoredEvents() {
+        List<String> secrets = new ArrayList<>(List.of("Reviewed in the authorization matrix", "heartRate", "spo2"));
+        for (Caller caller : List.of(PATIENT_A, PATIENT_B, PRO_P, PRO_Q, ADMIN, EXPIRED)) {
+            secrets.add(caller.sessionId());
+            secrets.add(caller.csrfToken());
+        }
+        for (Document event : database.getCollection(AuditCollection.NAME).find()) {
+            assertEquals(Set.copyOf(AuditCollection.FIELDS), event.keySet(), "fields of " + event.toJson());
+            assertEquals(Set.of("userId", "role"), event.get("actor", Document.class).keySet());
+            assertEquals(Set.of("type", "id", "patientId"), event.get("target", Document.class).keySet());
+            for (String secret : secrets) {
+                assertFalse(event.toJson().contains(secret), secret + " stored in " + event.toJson());
+            }
+        }
+        assertEquals(0, audit.failures(), "audit writes failed");
     }
 
     private static String marker(Route route, Owner owner) {
@@ -212,10 +308,10 @@ class ApiAuthorizationMatrixTest {
 
     private void seed() {
         database.drop();
-        MongoProvider provider = new MongoProvider() {
+        provider = new MongoProvider() {
             @Override public MongoDatabase database() { return database; }
         };
-        SchemaInitializer schema = new SchemaInitializer(provider);
+        schema = new SchemaInitializer(provider);
         schema.ensureReady();
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         user(A.patientId(), A.name(), Roles.PATIENT, now);
@@ -225,10 +321,9 @@ class ApiAuthorizationMatrixTest {
         user("admin-1", "Administrator", Roles.ADMIN, now);
         database.getCollection("assignments").insertOne(new Document(ASSIGNMENT).append("createdAt", Date.from(now)));
 
-        MeasurementRepository measurements = new MeasurementRepository(provider, schema, null, null);
-        AlertRepository alerts = new AlertRepository(database);
+        measurements = new MeasurementRepository(provider, schema, null, null);
         SimulationRunRepository runs = new SimulationRunRepository(database);
-        MlPredictionRepository predictions = new MlPredictionRepository(provider, schema);
+        predictions = new MlPredictionRepository(provider, schema);
         for (Owner owner : List.of(A, B)) {
             database.getCollection(SchemaInitializer.DEVICES).insertOne(new Document("deviceId", owner.deviceId())
                     .append("status", "ENROLLED").append("enrolledAt", Date.from(now.minus(30, ChronoUnit.DAYS)))
@@ -252,17 +347,23 @@ class ApiAuthorizationMatrixTest {
 
         simulations = new RecordingSimulations(measurements, runs);
         Instant expires = now.plus(1, ChronoUnit.HOURS);
-        Map<String, AuthenticatedIdentity> sessions = Map.of(
+        sessions = Map.of(
                 PATIENT_A.sessionId(), new AuthenticatedIdentity(A.patientId(), Roles.PATIENT, PATIENT_A.csrfToken(), expires),
                 PATIENT_B.sessionId(), new AuthenticatedIdentity(B.patientId(), Roles.PATIENT, PATIENT_B.csrfToken(), expires),
                 PRO_P.sessionId(), new AuthenticatedIdentity("prof-p", Roles.PROFESSIONAL, PRO_P.csrfToken(), expires),
                 PRO_Q.sessionId(), new AuthenticatedIdentity("prof-q", Roles.PROFESSIONAL, PRO_Q.csrfToken(), expires),
                 ADMIN.sessionId(), new AuthenticatedIdentity("admin-1", Roles.ADMIN, ADMIN.csrfToken(), expires));
-        api = new ApiDispatcher(RouteCatalog.discover(CareResource.class), sessions,
+        audit = new AuditTrail(database);
+        api = dispatcher(audit);
+    }
+
+    /** The resources of the API WAR over the seeded database, writing to {@code trail}. */
+    private ApiDispatcher dispatcher(AuditTrail trail) {
+        return new ApiDispatcher(RouteCatalog.discover(CareResource.class), sessions, trail,
                 new HealthSource(),
                 new DatabaseHealthSource(provider, schema),
                 new IngestionHealthSource(provider, schema, new IngestionCounters()),
-                new CareResource(new CareRepository(database), measurements, alerts, simulations),
+                new CareResource(new CareRepository(database), measurements, new AlertRepository(database), simulations, trail),
                 new PatientMeasurementsResource(measurements),
                 new MyPredictionsResource(new DeviceOwnershipRepository(provider), predictions));
     }
@@ -283,7 +384,8 @@ class ApiAuthorizationMatrixTest {
         }
 
         @Override
-        public synchronized String start(String patientId, String deviceId, String scenario) {
+        public synchronized String start(String patientId, String deviceId, String scenario, Runnable beforeLaunch) {
+            beforeLaunch.run();
             started.add(patientId + "/" + deviceId);
             return "started-run";
         }

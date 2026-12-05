@@ -1,6 +1,7 @@
 package com.smartcare.api;
 
 import com.mongodb.MongoException;
+import com.smartcare.api.audit.Audited;
 import com.smartcare.api.ownership.AssignmentId;
 import com.smartcare.api.paging.InvalidQueryException;
 import com.smartcare.api.paging.Page;
@@ -56,6 +57,7 @@ public class MyPredictionsResource {
     }
 
     @GET
+    @Audited(value = "predictions.read", self = true, allowed = false)
     public Response get(@Context HttpServletRequest request, @QueryParam("from") String from,
                         @QueryParam("to") String to, @QueryParam("limit") String limit,
                         @QueryParam("cursor") String cursor) {

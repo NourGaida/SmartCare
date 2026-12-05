@@ -2,6 +2,7 @@ package com.smartcare.iam.auth;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoDatabase;
+import com.smartcare.iam.audit.AuditTrail;
 import com.smartcare.iam.session.SessionService;
 import com.smartcare.iam.session.SessionSettings;
 import com.smartcare.iam.persistence.LoginAttemptRepository;
@@ -41,7 +42,7 @@ class AuthServiceTest {
         LoginAttemptRepository attempts = new LoginAttemptRepository(db);
         SessionRepository sessions = new SessionRepository(db);
         SessionService sessionService = new SessionService(sessions, SessionSettings.defaults());
-        return new AuthService(users, attempts, new Pbkdf2PasswordHasher(), sessionService);
+        return new AuthService(users, attempts, new Pbkdf2PasswordHasher(), sessionService, new AuditTrail(db));
     }
 
     private void seedUser(String userId, String email, String password, boolean active, String role) {

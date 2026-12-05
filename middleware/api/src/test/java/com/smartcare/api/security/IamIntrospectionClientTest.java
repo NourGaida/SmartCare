@@ -4,6 +4,7 @@ import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.core.security.IdentityJson;
 import com.smartcare.core.security.Roles;
 import com.smartcare.core.security.ServiceToken;
+import com.smartcare.core.web.RequestContext;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +31,7 @@ class IamIntrospectionClientTest {
     private HttpServer server;
     private final AtomicReference<String> lastToken = new AtomicReference<>();
     private final AtomicReference<String> lastBody = new AtomicReference<>();
+    private final AtomicReference<String> lastRequestId = new AtomicReference<>();
     private volatile int status = 200;
     private volatile String reply = IdentityJson.active(PRO);
 
@@ -38,6 +40,7 @@ class IamIntrospectionClientTest {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/iam/api/internal/sessions/introspect", exchange -> {
             lastToken.set(exchange.getRequestHeaders().getFirst("X-SmartCare-Service-Token"));
+            lastRequestId.set(exchange.getRequestHeaders().getFirst("X-Request-Id"));
             lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -65,6 +68,17 @@ class IamIntrospectionClientTest {
         assertEquals(PRO, result.identity());
         assertEquals(SECRET, lastToken.get());
         assertEquals("{\"sessionId\":\"cookie-value\"}", lastBody.get());
+    }
+
+    @Test
+    void forwardsTheRequestIdOfTheCallerSoIamLogsTheSameId() {
+        try (RequestContext.Scope scope = RequestContext.open("0f8fad5b-d9cb-469f-a165-70867728950e", null)) {
+            client(SECRET).verify("cookie-value");
+        }
+        assertEquals("0f8fad5b-d9cb-469f-a165-70867728950e", lastRequestId.get());
+
+        client(SECRET).verify("cookie-value");
+        assertNull(lastRequestId.get(), "no request, no request ID");
     }
 
     @Test

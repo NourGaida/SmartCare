@@ -5,6 +5,7 @@ import com.mongodb.MongoClientSettings;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
+import com.smartcare.api.audit.AuditTrail;
 import com.smartcare.api.security.SecurityFilter;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.api.ingestion.DetectionEventHandler;
@@ -73,7 +74,7 @@ class ConnectedCareResourceTest {
         measurements = new MeasurementRepository(provider, schema, null, null);
         detector = new DetectionEventHandler(measurements, alerts);
         resource = new CareResource(new CareRepository(database), measurements, alerts,
-                new SimulationService(measurements, new SimulationRunRepository(database)));
+                new SimulationService(measurements, new SimulationRunRepository(database)), new AuditTrail(database));
         // The default measurement window is the last 24 h: "now" is one hour after the fixtures.
         resource.clock = Clock.fixed(TIME.plusSeconds(3600), ZoneOffset.UTC);
         for (String patient : new String[] {P1, P2}) {
@@ -167,6 +168,7 @@ class ConnectedCareResourceTest {
         return (HttpServletRequest) Proxy.newProxyInstance(HttpServletRequest.class.getClassLoader(),
                 new Class<?>[]{HttpServletRequest.class}, (proxy, method, args) -> {
                     if (method.getName().equals("getAttribute") && SecurityFilter.IDENTITY_ATTR.equals(args[0])) return session;
+                    if (method.getName().equals("setAttribute")) return null; // the audit trail marks its write-ahead event
                     throw new UnsupportedOperationException(method.getName());
                 });
     }

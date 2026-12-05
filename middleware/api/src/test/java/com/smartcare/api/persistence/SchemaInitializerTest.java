@@ -4,6 +4,8 @@ import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.IndexOptions;
+import com.smartcare.core.audit.AuditCollection;
+import com.smartcare.core.audit.AuditEvent;
 import org.bson.Document;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,6 +110,32 @@ class SchemaInitializerTest {
         Document document = validDocument();
         document.put("sequence", 1);
         assertDoesNotThrow(() -> database.getCollection("measurements").insertOne(document));
+    }
+
+    @Test
+    void auditEventsTakeTheSchemaFieldsAndNothingElse() {
+        var events = database.getCollection(AuditCollection.NAME);
+        Document valid = AuditEvent.builder(AuditEvent.API, "measurements.read").actor("prof-1", "PROFESSIONAL")
+                .target("patient", "patient-1", "patient-1").build(200).toDocument();
+        assertDoesNotThrow(() -> events.insertOne(new Document(valid)));
+
+        // Each refused copy has a new string _id, so only the change under test can refuse it.
+        Document withValue = new Document(valid).append("heartRate", 75);
+        withValue.put("_id", UUID.randomUUID().toString());
+        assertThrows(MongoWriteException.class, () -> events.insertOne(withValue));
+        Document withSession = new Document(valid);
+        withSession.put("_id", UUID.randomUUID().toString());
+        withSession.put("actor", new Document("userId", "prof-1").append("role", "PROFESSIONAL").append("sessionId", "s-1"));
+        assertThrows(MongoWriteException.class, () -> events.insertOne(withSession));
+        Document badOutcome = new Document(valid);
+        badOutcome.put("_id", UUID.randomUUID().toString());
+        badOutcome.put("outcome", "maybe");
+        assertThrows(MongoWriteException.class, () -> events.insertOne(badOutcome));
+
+        List<String> indexNames = new ArrayList<>();
+        events.listIndexes().forEach(index -> indexNames.add(index.getString("name")));
+        assertTrue(indexNames.containsAll(List.of("ix_audit_at", "ix_audit_actor_at", "ix_audit_patient_at")), indexNames.toString());
+        assertEquals(1, events.countDocuments());
     }
 
     @Test
