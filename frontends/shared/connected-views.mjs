@@ -29,7 +29,22 @@ const alertTitles = {
   LOW_SPO2: 'Sustained low blood oxygen'
 };
 
-export function connectedAlerts(alerts, { acknowledge = false, patient = false } = {}) {
+// Open alerts first (every unacknowledged or unresolved one, however old), then the closed history.
+export function connectedAlertBoard({ open, history }, { acknowledge = false, patient = false } = {}) {
+  return connectedAlerts(open, {
+    acknowledge, patient,
+    title: patient ? 'Vos alertes' : 'Open rule alerts',
+    description: patient ? 'Alertes en cours ou à vérifier.' : 'Not yet acknowledged or not yet resolved, however old.',
+    empty: patient ? 'Aucune alerte en cours.' : 'No open rule alerts.'
+  }) + connectedAlerts(history, {
+    acknowledge, patient,
+    title: patient ? 'Historique des alertes' : 'Alert history',
+    description: patient ? 'Alertes terminées, les plus récentes en premier.' : 'Acknowledged and resolved episodes, newest first.',
+    empty: patient ? 'Aucune alerte terminée.' : 'No closed rule alerts.'
+  });
+}
+
+export function connectedAlerts(alerts, { acknowledge = false, patient = false, title, description, empty } = {}) {
   const content = alerts.length ? '<div class="alert-list">' + alerts.map(alert => {
     const status = alert.status === 'resolved' ? 'Resolved' : 'Open';
     const acknowledgement = alert.acknowledgedAt
@@ -44,6 +59,7 @@ export function connectedAlerts(alerts, { acknowledge = false, patient = false }
       (!patient && acknowledge && !alert.acknowledgedAt ? '<form class="form-grid care-ack" data-ack-alert="' +
         h(alert.id) + '"><label>Acknowledgement note<input name="note" required maxlength="500"></label>' +
         '<button class="button button-outline">Acknowledge</button></form>' : '') + '</div>';
-  }).join('') + '</div>' : careState(patient ? 'Aucune alerte enregistrée.' : 'No rule alerts have been recorded.');
-  return panelMarkup(patient ? 'Vos alertes' : 'Rule alerts', patient ? '' : 'Confirmed by the server detector.', content);
+  }).join('') + '</div>' : careState(empty ?? (patient ? 'Aucune alerte enregistrée.' : 'No rule alerts have been recorded.'));
+  return panelMarkup(title ?? (patient ? 'Vos alertes' : 'Rule alerts'),
+    description ?? (patient ? '' : 'Confirmed by the server detector.'), content);
 }

@@ -2,7 +2,7 @@ import { createMeasurementsAdapter, normalizeMeasurements } from './measurements
 import { mountHistory } from './history.mjs';
 import { mountConnectivity } from '../shared/connectivity.mjs';
 import { createCareApi } from '../shared/care-api.mjs';
-import { careState, connectedAlerts, panelMarkup } from '../shared/connected-views.mjs';
+import { careState, connectedAlertBoard, panelMarkup } from '../shared/connected-views.mjs';
 import { scenarioResult } from '../shared/scenario-view.mjs';
 import { pollCare } from '../shared/poll-care.mjs';
 import { escapeHTML as h } from '../shared/ui.mjs';
@@ -19,7 +19,7 @@ export function mountServerHistory({ session, apiBaseUrl, onSignOut, onSessionEx
   });
   const views = {
     dashboard: { title: 'Tableau de bord', label: 'Tableau de bord', description: 'Vos alertes et les nouvelles mesures de votre appareil.' },
-    history: { title: 'Tout l’historique', label: 'Historique', description: 'Your heart rate and blood oxygen over time.' },
+    history: { title: 'Historique des mesures', label: 'Historique', description: 'Your heart rate and blood oxygen, up to 7 days at a time.' },
     alerts: { title: 'Your alerts', label: 'Alerts', description: 'Episodes confirmed by the SmartCare rule detector.' },
     device: { title: 'Your devices', label: 'Device', description: 'Sensors assigned to your account.' }
   };
@@ -60,9 +60,9 @@ export function mountServerHistory({ session, apiBaseUrl, onSignOut, onSessionEx
     const alertsView = target.querySelector('[data-dashboard-alerts]');
     const scenarioView = target.querySelector('[data-dashboard-scenario]');
     let lastAlerts, lastScenario;
-    pollCare(current.signal, signal => Promise.all([api.myAlerts(signal), api.myLatestSimulation(signal)]),
-      ([alerts, run]) => {
-        const alertsHtml = connectedAlerts(alerts, { patient: true });
+    pollCare(current.signal, signal => Promise.all([api.myAlertBoard(signal), api.myLatestSimulation(signal)]),
+      ([board, run]) => {
+        const alertsHtml = connectedAlertBoard(board, { patient: true });
         const snapshot = run ? { ...run, rows: normalizeMeasurements(run.measurements) } : null;
         const scenarioHtml = scenarioResult(snapshot, { patient: true });
         if (alertsHtml !== lastAlerts) alertsView.innerHTML = lastAlerts = alertsHtml;
@@ -105,8 +105,8 @@ export function mountServerHistory({ session, apiBaseUrl, onSignOut, onSessionEx
     target.innerHTML = careState('Loading from SmartCare…');
     if (route === 'alerts') {
       let last;
-      pollCare(current.signal, api.myAlerts, alerts => {
-        const markup = connectedAlerts(alerts, { patient: true });
+      pollCare(current.signal, api.myAlertBoard, board => {
+        const markup = connectedAlertBoard(board, { patient: true });
         if (last !== markup) target.innerHTML = last = markup;
       }, error => {
         last = undefined;

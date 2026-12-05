@@ -1,6 +1,6 @@
 export function createCareApi(baseUrl, session, request = globalThis.fetch) {
-  async function call(path, { signal, body } = {}) {
-    const headers = { Accept: 'application/json' };
+  async function send(path, { signal, body, accept = 'application/json' } = {}) {
+    const headers = { Accept: accept };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
       headers['X-CSRF-Token'] = session.csrfToken;
@@ -21,10 +21,15 @@ export function createCareApi(baseUrl, session, request = globalThis.fetch) {
       error.code = 'SESSION_EXPIRED';
       throw error;
     }
-    const data = await response.json().catch(() => null);
     if (!response.ok) {
+      const data = await response.json().catch(() => null);
       throw new Error(data?.message || `SmartCare returned HTTP ${response.status}. Please retry.`);
     }
+    return response;
+  }
+
+  async function call(path, options) {
+    const data = await (await send(path, options)).json().catch(() => null);
     if (!data || typeof data !== 'object') throw new Error('SmartCare returned an invalid response.');
     return data;
   }
@@ -35,17 +40,37 @@ export function createCareApi(baseUrl, session, request = globalThis.fetch) {
     return data[key];
   }
 
+  // Bounded list routes answer { [key]: rows, window, nextCursor }, newest first.
+  async function page(path, key, params, signal) {
+    const data = await call(withQuery(path, params), { signal });
+    if (!Array.isArray(data[key])) throw new Error('SmartCare returned an invalid list.');
+    return { rows: data[key], nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null };
+  }
+
+  // Open alerts first (every one, however old), then the capped history without them.
+  async function alertBoard(path, signal) {
+    const [open, recent] = await Promise.all([
+      page(path, 'alerts', { status: 'open' }, signal), page(path, 'alerts', {}, signal)]);
+    const shown = new Set(open.rows.map(alert => alert.id));
+    return { open: open.rows, history: recent.rows.filter(alert => !shown.has(alert.id)) };
+  }
+
+  async function csv(path, params, signal) {
+    return (await send(withQuery(path, params), { signal, accept: 'text/csv' })).blob();
+  }
+
   const item = value => encodeURIComponent(value);
   const patient = id => 'patients/' + item(id);
   return {
     assignedPatients: signal => list('patients', 'patients', signal),
-    patientMeasurements: (id, signal) => list(patient(id) + '/measurements', 'measurements', signal),
-    patientAlerts: (id, signal) => list(patient(id) + '/alerts', 'alerts', signal),
+    patientMeasurements: (id, signal, params) => page(patient(id) + '/measurements', 'measurements', params, signal),
+    exportPatientMeasurements: (id, params, signal) => csv(patient(id) + '/measurements/export', params, signal),
+    patientAlertBoard: (id, signal) => alertBoard(patient(id) + '/alerts', signal),
     patientLatestSimulation: async (id, signal, deviceId) => {
       const query = deviceId ? '?' + new URLSearchParams({ deviceId }) : '';
       return (await call(patient(id) + '/latest-simulation' + query, { signal })).run;
     },
-    myAlerts: signal => list('me/alerts', 'alerts', signal),
+    myAlertBoard: signal => alertBoard('me/alerts', signal),
     myLatestSimulation: async signal => (await call('me/latest-simulation', { signal })).run,
     myDevices: signal => list('me/devices', 'devices', signal),
     acknowledge: (id, alertId, note, signal) => call(
@@ -54,4 +79,15 @@ export function createCareApi(baseUrl, session, request = globalThis.fetch) {
       patient(id) + '/simulations', { signal, body: { deviceId, scenario } }),
     simulation: (id, runId, signal) => call(patient(id) + '/simulations/' + item(runId), { signal })
   };
+}
+
+/** Appends the defined query parameters; Date values are sent as ISO-8601 UTC. */
+export function withQuery(path, params = {}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') continue;
+    query.set(key, value instanceof Date ? value.toISOString() : String(value));
+  }
+  const text = query.toString();
+  return text ? path + '?' + text : path;
 }

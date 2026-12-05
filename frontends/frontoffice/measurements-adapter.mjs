@@ -34,12 +34,24 @@ export function createMeasurementsAdapter({
 } = {}) {
   if (!['server', 'demo'].includes(mode)) throw new Error('Unknown measurement history mode.');
   const url = mode === 'server' ? new URL('me/measurements', apiBaseUrl) : new URL(exampleUrl);
+  // Server mode only: the window, page size and cursor of GET /me/measurements. The session
+  // alone decides whose readings these are; no patient identifier is ever sent.
+  const query = (path, params) => {
+    const target = new URL(path, apiBaseUrl);
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') {
+        target.searchParams.set(key, value instanceof Date ? value.toISOString() : String(value));
+      }
+    }
+    return target;
+  };
   return {
     mode,
-    async getMeasurements({ signal } = {}) {
+    async getMeasurements({ signal, from, to, limit, cursor } = {}) {
+      const target = mode === 'server' ? query('me/measurements', { from, to, limit, cursor }) : url;
       let response;
       try {
-        response = await request(url, {
+        response = await request(target, {
           method: 'GET', headers: { Accept: 'application/json' },
           credentials: mode === 'server' ? 'same-origin' : 'omit',
           cache: 'no-store', redirect: 'error', signal
@@ -61,7 +73,30 @@ export function createMeasurementsAdapter({
       let payload;
       try { payload = await response.json(); }
       catch { throw new MeasurementHistoryError('FORMAT', 'The measurement API returned invalid JSON. Please retry.'); }
-      return { rows: normalizeMeasurements(payload), origin: mode };
+      const nextCursor = mode === 'server' && typeof payload?.nextCursor === 'string' ? payload.nextCursor : null;
+      return { rows: normalizeMeasurements(payload), origin: mode, nextCursor };
+    },
+    // CSV of one window (at most 7 days), built and streamed by the server.
+    async exportMeasurements({ signal, from, to } = {}) {
+      if (mode !== 'server') throw new MeasurementHistoryError('DEMO', 'The demo exports its readings in the browser.');
+      let response;
+      try {
+        response = await request(query('me/measurements/export', { from, to }), {
+          method: 'GET', headers: { Accept: 'text/csv' }, credentials: 'same-origin',
+          cache: 'no-store', redirect: 'error', signal
+        });
+      } catch (error) {
+        if (error.name === 'AbortError') throw error;
+        throw new MeasurementHistoryError('NETWORK', 'The export is unavailable. Check your connection and retry.');
+      }
+      if (response.status === 401) {
+        throw new MeasurementHistoryError('SESSION_EXPIRED', 'Your session has expired. Sign in again.');
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new MeasurementHistoryError('HTTP', data?.message || 'The export is unavailable (HTTP ' + response.status + '). Please retry.');
+      }
+      return response.blob();
     }
   };
 }

@@ -48,6 +48,15 @@ Le navigateur envoie le cookie HttpOnly avec credentials: same-origin ; aucun
 patientId, userId, cookie lisible en JavaScript ou token d'authentification n'est
 ajouté à la requête de mesures. Le backend déduit le patient de la session.
 
+Depuis TASK 04, l'historique serveur demande une fenêtre (`from`, `to`) : 15 minutes,
+une heure, aujourd'hui, 24 heures (par défaut) ou 7 jours, la limite de l'API.
+Le serveur renvoie au plus 500 mesures par page ; **Load older readings** charge la
+page suivante avec `nextCursor`. Le filtre de qualité s'applique aux lignes reçues.
+**Export CSV** télécharge la fenêtre choisie depuis `GET /me/measurements/export`,
+toutes qualités confondues ; le mode démo construit toujours son CSV dans le
+navigateur. Les alertes affichent d'abord les alertes en cours (`status=open`),
+puis l'historique. Contrat : [`docs/api/contract.md`](../../docs/api/contract.md).
+
 **La route des mesures est implémentée dans le WAR construit depuis cette branche.**
 Elle lit uniquement les mesures MongoDB dont le patientId correspond au userId
 de la session PATIENT. Redéployer le WAR pour l'utiliser ; les erreurs restent

@@ -7,6 +7,15 @@ lancer le simulateur sur les appareils de test affectés. Le compte administrate
 ouvre une session administrative et l'API réserve les dossiers au rôle professionnel
 affecté. Voir le [guide du parcours connecté](../../docs/connected-care.md).
 
+Depuis TASK 04, **View details** affiche les mesures des dernières 24 heures par
+pages de 60, de la plus récente à la plus ancienne (**Older readings** /
+**Newer readings**, avec `nextCursor`). **Export CSV** télécharge les dernières
+24 heures ou les 7 derniers jours depuis `GET /patients/{id}/measurements/export`.
+**Open rule alerts** liste toutes les alertes non acquittées ou non résolues, quelle
+que soit leur date (`status=open`), puis **Alert history** les épisodes clos. Le
+compteur « Rule alerts to acknowledge » utilise la même condition. Contrat :
+[`docs/api/contract.md`](../../docs/api/contract.md).
+
 Les notes suivantes décrivent l'ancien prototype statique et ses données fictives.
 
 PWA statique pour le suivi des patients et l'administration. Le professionnel
