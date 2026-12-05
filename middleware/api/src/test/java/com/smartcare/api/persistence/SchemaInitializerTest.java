@@ -3,6 +3,9 @@ package com.smartcare.api.persistence;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.model.IndexOptions;
+import com.smartcare.core.audit.AuditCollection;
+import com.smartcare.core.audit.AuditEvent;
 import org.bson.Document;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
@@ -13,9 +16,11 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -108,6 +113,32 @@ class SchemaInitializerTest {
     }
 
     @Test
+    void auditEventsTakeTheSchemaFieldsAndNothingElse() {
+        var events = database.getCollection(AuditCollection.NAME);
+        Document valid = AuditEvent.builder(AuditEvent.API, "measurements.read").actor("prof-1", "PROFESSIONAL")
+                .target("patient", "patient-1", "patient-1").build(200).toDocument();
+        assertDoesNotThrow(() -> events.insertOne(new Document(valid)));
+
+        // Each refused copy has a new string _id, so only the change under test can refuse it.
+        Document withValue = new Document(valid).append("heartRate", 75);
+        withValue.put("_id", UUID.randomUUID().toString());
+        assertThrows(MongoWriteException.class, () -> events.insertOne(withValue));
+        Document withSession = new Document(valid);
+        withSession.put("_id", UUID.randomUUID().toString());
+        withSession.put("actor", new Document("userId", "prof-1").append("role", "PROFESSIONAL").append("sessionId", "s-1"));
+        assertThrows(MongoWriteException.class, () -> events.insertOne(withSession));
+        Document badOutcome = new Document(valid);
+        badOutcome.put("_id", UUID.randomUUID().toString());
+        badOutcome.put("outcome", "maybe");
+        assertThrows(MongoWriteException.class, () -> events.insertOne(badOutcome));
+
+        List<String> indexNames = new ArrayList<>();
+        events.listIndexes().forEach(index -> indexNames.add(index.getString("name")));
+        assertTrue(indexNames.containsAll(List.of("ix_audit_at", "ix_audit_actor_at", "ix_audit_patient_at")), indexNames.toString());
+        assertEquals(1, events.countDocuments());
+    }
+
+    @Test
     void initializeTwiceIsIdempotentAndDoesNotDuplicateIndexes() {
         assertTrue(new SchemaInitializer(database).initialize());
 
@@ -116,7 +147,38 @@ class SchemaInitializerTest {
                 .forEach(index -> indexNames.add(index.getString("name")));
 
         assertEquals(1, indexNames.stream().filter("uq_device_boot_sequence"::equals).count());
-        assertEquals(1, indexNames.stream().filter("ix_patient_time"::equals).count());
+        assertEquals(1, indexNames.stream().filter("ix_patient_time_id"::equals).count());
+    }
+
+    @Test
+    void pagingIndexesEndWithIdAndReplaceTheirTwoFieldPrefixes() {
+        // A database created before TASK 04 still has the two-field indexes.
+        database.getCollection("measurements").createIndex(new Document("patientId", 1).append("acquiredAt", -1),
+                new IndexOptions().name("ix_patient_time"));
+        database.getCollection("alerts").createIndex(new Document("patientId", 1).append("confirmedAt", -1),
+                new IndexOptions().name("ix_alert_patient_time"));
+        database.getCollection("ml_predictions").createIndex(new Document("assignmentId", 1).append("createdAt", -1),
+                new IndexOptions().name("ix_prediction_assignment_time"));
+        assertTrue(new SchemaInitializer(database).initialize());
+
+        assertEquals(new Document("patientId", 1).append("acquiredAt", -1).append("_id", -1),
+                keys("measurements", "ix_patient_time_id"));
+        assertEquals(new Document("patientId", 1).append("confirmedAt", -1).append("_id", -1),
+                keys("alerts", "ix_alert_patient_time_id"));
+        assertEquals(new Document("assignmentId", 1).append("createdAt", -1).append("_id", -1),
+                keys("ml_predictions", "ix_prediction_assignment_time_id"));
+        assertNull(keys("measurements", "ix_patient_time"));
+        assertNull(keys("alerts", "ix_alert_patient_time"));
+        assertNull(keys("ml_predictions", "ix_prediction_assignment_time"));
+    }
+
+    private Document keys(String collection, String indexName) {
+        for (Document index : database.getCollection(collection).listIndexes()) {
+            if (indexName.equals(index.getString("name"))) {
+                return index.get("key", Document.class);
+            }
+        }
+        return null;
     }
 
     @Test

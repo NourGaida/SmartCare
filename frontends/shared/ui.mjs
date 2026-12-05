@@ -9,7 +9,11 @@ export const chip = (text, warning = false) =>
 
 export function downloadCSV(rows, filename) {
   if (!rows.length) throw new Error('No readings to export for this selection.');
-  const url = URL.createObjectURL(new Blob([readingsCSV(rows)], { type: 'text/csv;charset=utf-8' }));
+  saveBlob(new Blob([readingsCSV(rows)], { type: 'text/csv;charset=utf-8' }), filename);
+}
+
+export function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url; link.download = filename;
   document.body.append(link); link.click(); link.remove();

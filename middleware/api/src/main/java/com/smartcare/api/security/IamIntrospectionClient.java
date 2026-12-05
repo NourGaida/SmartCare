@@ -3,6 +3,7 @@ package com.smartcare.api.security;
 import com.smartcare.core.security.IdentityJson;
 import com.smartcare.core.security.SecurityContract;
 import com.smartcare.core.security.ServiceToken;
+import com.smartcare.core.web.RequestContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.json.Json;
 
@@ -63,13 +64,16 @@ public class IamIntrospectionClient implements IdentityVerifier {
             return Verification.unavailable();
         }
         String body = Json.createObjectBuilder().add("sessionId", sessionId).build().toString();
-        HttpRequest request = HttpRequest.newBuilder(endpoint)
+        HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint)
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .header(SecurityContract.SERVICE_TOKEN_HEADER, token.value().orElseThrow())
-                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        // IAM keeps the API's request ID, so one browser request has one ID in both WARs' logs.
+        RequestContext.current().ifPresent(current ->
+                builder.header(RequestContext.REQUEST_ID_HEADER, current.requestId()));
+        HttpRequest request = builder.build();
         try {
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() != 200) {

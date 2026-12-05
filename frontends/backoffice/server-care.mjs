@@ -1,11 +1,13 @@
 import { createCareApi } from '../shared/care-api.mjs';
-import { careState, connectedAlerts, measurementCharts, panelMarkup } from '../shared/connected-views.mjs';
+import { careState, connectedAlertBoard, measurementCharts, panelMarkup } from '../shared/connected-views.mjs';
 import { mountConnectivity } from '../shared/connectivity.mjs';
 import { pollCare } from '../shared/poll-care.mjs';
-import { escapeHTML as h, formatTime } from '../shared/ui.mjs';
+import { escapeHTML as h, formatTime, saveBlob } from '../shared/ui.mjs';
 import { normalizeMeasurements } from '../frontoffice/measurements-adapter.mjs';
 import { readingsTable } from './views.mjs';
 import { simulationControls, simulationResult } from './simulation-view.mjs';
+
+const READINGS_PER_PAGE = 60;
 
 export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpired }) {
   if (session.role !== 'professional') throw new Error('A professional session is required.');
@@ -19,6 +21,7 @@ export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpir
   let stopUpdates = () => {};
   let selectedDevice = '';
   let activePatient = null;
+  let readings = null;
 
   $('#profile-name').textContent = name;
   $('#profile-role').textContent = 'Professional';
@@ -99,17 +102,15 @@ export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpir
         view.innerHTML = careState('This patient is outside your assigned workspace.');
         return;
       }
-      const measurements = await api.patientMeasurements(patient.id, current.signal);
+      const first = await api.patientMeasurements(patient.id, current.signal, { limit: READINGS_PER_PAGE });
       if (scope !== current) return;
       activePatient = patient.id;
+      readings = { cursors: [null], index: 0, page: first };
       title(patient.name, 'Measurements and rule alerts for your assigned patient.');
-      const rows = normalizeMeasurements(measurements);
-      const latest = rows.slice(-60);
       view.innerHTML = '<div class="care-actions"><a class="button button-outline" href="#patients">Back to assigned patients</a>' +
         '<button class="button button-outline" data-care-retry>Refresh</button></div><div class="stack">' +
         '<div id="patient-live-alerts" aria-live="polite"></div><div id="patient-live-scenario"></div>' +
-        panelMarkup('Measurement history', rows.length + ' readings · displaying up to 60 recent readings', measurementCharts(latest) +
-          readingsTable(latest.slice().reverse())) + '</div>';
+        '<div id="patient-readings">' + readingsPanel() + '</div></div>';
       watchPatient(patient.id, current, {
         alertsView: $('#patient-live-alerts'), scenarioView: $('#patient-live-scenario'), acknowledge: true
       });
@@ -117,6 +118,56 @@ export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpir
       onError(error, current);
     } finally {
       if (scope === current) view.removeAttribute('aria-busy');
+    }
+  }
+
+  // The last 24 hours (the API's default window), READINGS_PER_PAGE per server page, newest page first.
+  function readingsPanel() {
+    const rows = normalizeMeasurements(readings.page.rows);
+    const navigation = '<div class="care-actions">' +
+      '<button class="button button-outline" type="button" data-readings="newer"' + (readings.index > 0 ? '' : ' disabled') +
+      '>Newer readings</button><button class="button button-outline" type="button" data-readings="older"' +
+      (readings.page.nextCursor ? '' : ' disabled') + '>Older readings</button>' +
+      '<label>Export <select id="export-window"><option value="1440">Last 24 hours</option>' +
+      '<option value="10080">Last 7 days</option></select></label>' +
+      '<button class="button button-primary" type="button" data-export-readings>Export CSV</button></div>';
+    return panelMarkup('Measurement history', rows.length + ' readings on this page · last 24 hours · page ' +
+      (readings.index + 1), measurementCharts(rows) + readingsTable(rows.slice().reverse()) + navigation);
+  }
+
+  async function pageReadings(direction) {
+    const current = scope;
+    const target = $('#patient-readings');
+    if (!activePatient || !target) return;
+    const index = readings.index + (direction === 'older' ? 1 : -1);
+    if (index < 0 || (direction === 'older' && !readings.page.nextCursor)) return;
+    const cursors = readings.cursors.slice(0, readings.index + 1);
+    if (direction === 'older') cursors.push(readings.page.nextCursor);
+    try {
+      const page = await api.patientMeasurements(activePatient, current.signal,
+        { limit: READINGS_PER_PAGE, cursor: cursors[index] });
+      if (scope !== current) return;
+      readings = { cursors, index, page };
+      target.innerHTML = readingsPanel();
+    } catch (error) {
+      onError(error, current, target);
+    }
+  }
+
+  async function exportReadings() {
+    const current = scope;
+    const minutes = Number($('#export-window')?.value) || 1440;
+    const to = new Date();
+    try {
+      const blob = await api.exportPatientMeasurements(activePatient,
+        { from: new Date(to.getTime() - minutes * 60000), to }, current.signal);
+      if (scope === current) saveBlob(blob, 'smartcare-' + activePatient + '.csv');
+    } catch (error) {
+      if (scope !== current) return;
+      if (error.code === 'SESSION_EXPIRED') { onSessionExpired(error.message); return; }
+      const notice = $('#toast');
+      notice.textContent = error.message;
+      notice.hidden = false;
     }
   }
 
@@ -129,10 +180,10 @@ export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpir
   function watchPatient(patientId, current, { alertsView, scenarioView, acknowledge = false, deviceId }) {
     let lastAlerts, lastScenario;
     stopUpdates = pollCare(current.signal, signal => Promise.all([
-      api.patientAlerts(patientId, signal),
+      api.patientAlertBoard(patientId, signal),
       api.patientLatestSimulation(patientId, signal, deviceId)
-    ]), ([alerts, run]) => {
-      const alertsHtml = connectedAlerts(alerts, { acknowledge });
+    ]), ([board, run]) => {
+      const alertsHtml = connectedAlertBoard(board, { acknowledge });
       const snapshot = run ? { ...run, rows: normalizeMeasurements(run.measurements) } : null;
       const scenarioHtml = simulationResult(snapshot);
       if (alertsHtml !== lastAlerts) {
@@ -183,6 +234,8 @@ export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpir
     if (!button) return;
     if (button.hasAttribute('data-care-retry')) render();
     if (button.dataset.scenario) startScenario(button.dataset.scenario);
+    if (button.dataset.readings) pageReadings(button.dataset.readings);
+    if (button.hasAttribute('data-export-readings')) exportReadings();
   }
 
   function change(event) {

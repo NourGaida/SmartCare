@@ -60,7 +60,8 @@ The current API exposes:
 
 - `GET /smartcare/api/health`
 - `GET /smartcare/api/health/database`
-- `GET /smartcare/api/health/ingestion`
+- `GET /smartcare/api/health/ingestion` (`status` and `connected` only)
+- `GET /smartcare/api/admin/ingestion` (counters, role `ADMIN`)
 - `POST /smartcare/api/auth/login`
 - `GET /smartcare/api/session`
 - `POST /smartcare/api/auth/logout`
@@ -85,7 +86,7 @@ Configuration is read from environment variables:
 | `MQTT_CLEAN_SESSION` | Paho clean-session flag | `false` |
 | `MQTT_ACCEPTED_CLOCK_STATUS` | Comma-separated accepted clock states | `synced` |
 
-`received = saved + duplicate + rejected`; `storeFailed` is a subset of `rejected`. Rejections are counted by reason and reported by `/health/ingestion`.
+`received = saved + duplicate + rejected`; `storeFailed` is a subset of `rejected`. Rejections are counted by reason and reported by `/admin/ingestion` (role `ADMIN`).
 
 ## CDI and tests
 

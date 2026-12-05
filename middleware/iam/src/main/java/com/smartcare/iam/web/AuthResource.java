@@ -1,6 +1,8 @@
 package com.smartcare.iam.web;
 
 import com.mongodb.MongoException;
+import com.smartcare.core.audit.AuditUnavailableException;
+import com.smartcare.iam.audit.AuditTrail;
 import com.smartcare.core.security.Csrf;
 import com.smartcare.core.security.Roles;
 import com.smartcare.core.security.SecurityContract;
@@ -38,6 +40,7 @@ public class AuthResource {
 
     @Inject AuthService authService;
     @Inject SessionService sessionService;
+    @Inject AuditTrail audit;
 
     @POST
     @Path("/signup")
@@ -49,10 +52,14 @@ public class AuthResource {
             return Responses.json(201, Json.createObjectBuilder()
                     .add("userId", id).add("role", Roles.PATIENT).build().toString());
         } catch (JsonException | ClassCastException | IllegalStateException error) {
+            audit.record(AuditTrail.account(AuditTrail.SIGNUP, null, null, null, 400));
             return Responses.error(400, "invalid_request", "Enter your name, email and password.");
         } catch (LoginException error) {
             return Responses.error(error.status(), error.code(), error.getMessage());
+        } catch (AuditUnavailableException error) {
+            return Responses.error(503, AuditUnavailableException.CODE, AuditUnavailableException.MESSAGE);
         } catch (MongoException error) {
+            audit.record(AuditTrail.account(AuditTrail.SIGNUP, null, null, null, 503));
             return Responses.error(503, "signup_unavailable", "Registration is unavailable. Please try again.");
         }
     }
@@ -80,7 +87,10 @@ public class AuthResource {
                     .cookie(cookie(session.sessionId(), (int) sessionService.cookieMaxAgeSeconds())).build();
         } catch (LoginException e) {
             return Responses.error(e.status(), e.code(), e.getMessage());
+        } catch (AuditUnavailableException e) {
+            return Responses.error(503, AuditUnavailableException.CODE, AuditUnavailableException.MESSAGE);
         } catch (MongoException e) {
+            audit.record(AuditTrail.account(AuditTrail.LOGIN_FAILURE, null, null, null, 503));
             return Responses.error(503, "login_unavailable", "Sign-in is unavailable. Please try again.");
         }
     }
@@ -92,13 +102,23 @@ public class AuthResource {
                            @HeaderParam(SecurityContract.CSRF_HEADER) String csrfToken) {
         Optional<Session> session = sessionService.load(sessionId);
         if (session.isEmpty()) {
+            audit.record(AuditTrail.account(AuditTrail.LOGOUT, null, null, null, 401));
             return Response.status(401).type(MediaType.APPLICATION_JSON)
                     .entity(Json.createObjectBuilder().add("error", "unauthorized")
                             .add("message", "Not authenticated").build().toString())
                     .cookie(cookie("", 0)).build();
         }
+        String userId = session.get().userId();
+        String role = session.get().role();
         if (!Csrf.matches(session.get().csrfToken(), csrfToken)) {
+            audit.record(AuditTrail.account(AuditTrail.LOGOUT, userId, role, userId, 403));
             return Responses.error(403, "csrf_invalid", "Invalid or missing CSRF token");
+        }
+        try {
+            // Write-ahead: no audit event, no logout (503); the session stays valid.
+            audit.require(AuditTrail.account(AuditTrail.LOGOUT, userId, role, userId, 204));
+        } catch (AuditUnavailableException e) {
+            return Responses.error(503, AuditUnavailableException.CODE, AuditUnavailableException.MESSAGE);
         }
         authService.logout(sessionId);
         return Response.noContent().header("Cache-Control", "no-store").cookie(cookie("", 0)).build();

@@ -7,9 +7,12 @@ import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.smartcare.api.ingestion.PredictionStore;
+import com.smartcare.api.paging.Page;
+import com.smartcare.api.paging.PageQuery;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.bson.Document;
+import org.bson.conversions.Bson;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -17,8 +20,11 @@ import java.util.Date;
 import java.util.List;
 import java.util.logging.Logger;
 
+import static com.mongodb.client.model.Filters.and;
 import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.gte;
 import static com.mongodb.client.model.Filters.in;
+import static com.mongodb.client.model.Filters.lt;
 import static com.mongodb.client.model.Sorts.descending;
 
 /**
@@ -30,6 +36,7 @@ import static com.mongodb.client.model.Sorts.descending;
 public class MlPredictionRepository implements PredictionStore {
 
     private static final Logger LOG = Logger.getLogger(MlPredictionRepository.class.getName());
+    static final String TIME = "createdAt";
 
     private final MongoCollection<Document> collection;
     private final SchemaInitializer schemaInitializer;
@@ -76,17 +83,26 @@ public class MlPredictionRepository implements PredictionStore {
                 .into(new ArrayList<>());
     }
 
-    /** Predictions for the given assignment identities, newest first, capped at {@code limit}. */
-    public List<MlPrediction> findByAssignmentIds(Collection<String> assignmentIds, int limit) {
+    /**
+     * One page of the predictions of the given assignment identities with {@code createdAt}
+     * in the query's window, newest first, read in the order of
+     * {@code ix_prediction_assignment_time_id}.
+     */
+    public Page<MlPrediction> findPage(Collection<String> assignmentIds, PageQuery query) {
         if (assignmentIds == null || assignmentIds.isEmpty()) {
-            return List.of();
+            return new Page<>(List.of(), null);
+        }
+        List<Bson> filters = new ArrayList<>(List.of(in("assignmentId", assignmentIds),
+                gte(TIME, Date.from(query.from())), lt(TIME, Date.from(query.to()))));
+        if (query.cursor() != null) {
+            filters.add(query.cursor().olderThan(TIME));
         }
         schemaInitializer.ensureReady();
-        return collection.find(in("assignmentId", assignmentIds))
-                .sort(descending("createdAt"))
-                .limit(Math.max(1, limit))
-                .map(MlPredictionRepository::fromDocument)
+        List<Document> documents = collection.find(and(filters))
+                .sort(descending(TIME, "_id"))
+                .limit(query.limit() + 1)
                 .into(new ArrayList<>());
+        return Page.of(documents, query.limit(), TIME, MlPredictionRepository::fromDocument);
     }
 
     public long countAll() {

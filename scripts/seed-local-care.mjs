@@ -9,7 +9,7 @@ if (!password || password.length < 10 || password.length > 100 || !/^[A-Za-z0-9_
 }
 
 function passwordHash() {
-  const iterations = 210000;
+  const iterations = 600000; // Pbkdf2PasswordHasher.ITERATIONS (TASK 04)
   const salt = randomBytes(16);
   const hash = pbkdf2Sync(password, salt, iterations, 32, 'sha256');
   return ['pbkdf2', 'PBKDF2WithHmacSHA256', iterations, salt.toString('base64'), hash.toString('base64')].join('$');

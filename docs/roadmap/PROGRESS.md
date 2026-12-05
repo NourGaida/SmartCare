@@ -17,8 +17,8 @@ One task per pull request, in the order below. Every task PR updates this file.
 
 | # | Task | Branch | Status | PR | Date | Note |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 01 Integrate MLOps branch, WildFly 42.0.1.Final, CI | `chore/integrate-production-mlops` | PR open, waiting for CI and team merge | [#21](https://github.com/NourGaida/SmartCare/pull/21) | 2026-12-05 | Merge, NUL fix, Python CI job, README restored, WildFly 42.0.1; local checks pass, MongoDB/MQTT tests, image builds and release-smoke are CI-ONLY. |
-| 2 | 04 Bounded reads, authorization matrix, audit trail | `feat/bounded-reads-authz-audit` | not started | | | needs 01 merged |
+| 1 | 01 Integrate MLOps branch, WildFly 42.0.1.Final, CI | `chore/integrate-production-mlops` | merged (`caa5640`) | [#21](https://github.com/NourGaida/SmartCare/pull/21) | 2026-12-05 | Merge, NUL fix, Python CI job, README restored, WildFly 42.0.1; local checks pass, MongoDB/MQTT tests, image builds and release-smoke are CI-ONLY. |
+| 2 | 04 Bounded reads, authorization matrix, audit trail | `feat/bounded-reads-authz-audit` | PR open, waiting for team review and merge | [#22](https://github.com/NourGaida/SmartCare/pull/22) | 2026-12-05 | Bounded lists, server CSV export, open alerts first; authorization matrix over every route (API 18/134, IAM 7/27, 0 failures); request IDs; insert-only audit trail; PBKDF2 600,000 with upgrade; counters behind ADMIN. Local: `mvn verify`, `node --test`. CI-ONLY: MongoDB tests, full stack. UNVERIFIED: database-level append-only (TASK 03). Retention of `audit_events` left to the team. |
 | 3 | 02 First production deploy, backups, runbook | `fix/cd-manual-dispatch` + server work | not started | | | needs 04 merged and the server inputs |
 | 4 | 03 Separate JVMs, one DB account per JVM | `feat/separate-jvms` | not started | | | needs 02 done |
 | 5 | 05 No-loss ingestion | `feat/no-loss-ingestion` | not started | | | needs 03 merged |

@@ -94,8 +94,9 @@ trente minutes d'inactivité ou huit heures depuis la connexion.
 
 1. Ouvrir le portail patient dans une fenêtre Edge standard. Se connecter avec
    `hadil.karous@smartcare.local`. **Tableau de bord** affiche **Dernier scénario**
-   et les alertes. **Tout l’historique** ouvre les mesures de tous les scénarios.
-   **Device** affiche `sc-test-hadil`.
+   et les alertes, en cours d'abord puis l'historique. **Historique** ouvre les
+   mesures des dernières 24 heures ; la liste propose jusqu'à 7 jours et
+   **Load older readings** charge la page suivante. **Device** affiche `sc-test-hadil`.
 2. Dans une fenêtre InPrivate, ouvrir le portail de supervision et se connecter
    avec `ali.benali@smartcare.local`. **Assigned patients** affiche Hadil Karous,
    Nour Shili et Nour Gaida. Ouvrir **View details** sur la fiche de Hadil. Noter
@@ -103,18 +104,18 @@ trente minutes d'inactivité ou huit heures depuis la connexion.
 3. Cliquer sur **Simulation des capteurs**. Choisir **Hadil Karous · sc-test-hadil**
    dans **Patient and device**, puis cliquer sur **normal**. Les valeurs et les
    courbes suivent les publications jusqu'à **Completed · 15 / 15 saved readings**.
-4. Dans la fenêtre patient, cliquer sur **Tout l’historique**, sélectionner **Last 15 minutes**
+4. Dans la fenêtre patient, cliquer sur **Historique**, sélectionner **Last 15 minutes**
    et cliquer sur **Reload measurements**. Dans la supervision, revenir à la
    fiche de Hadil. Le scénario normal ne doit ajouter aucune alerte.
 5. Revenir dans **Simulation des capteurs**, garder l'appareil de Hadil et cliquer
    sur **sustained**. Les douze mesures de 125 bpm / 93 % figurent dans le graphe.
    Laisser le **Tableau de bord** ouvert dans la fenêtre patient. Les deux écrans
    interrogent le serveur chaque seconde. Pendant l’exécution, la même alerte
-   apparaît dans **Rule alerts** et **Vos alertes**. Côté patient elle s’appelle
+   apparaît dans **Open rule alerts** et **Vos alertes**. Côté patient elle s’appelle
    **Mesures inhabituelles à vérifier** et indique l’heure du début de l’épisode.
    Attendre **Completed · 37 / 37 saved readings** et comparer les tableaux
    ligne par ligne avec les horodatages UTC.
-6. Ouvrir de nouveau **View details** pour Hadil. Dans **Rule alerts**, repérer
+6. Ouvrir de nouveau **View details** pour Hadil. Dans **Open rule alerts**, repérer
    **Sustained low blood oxygen** à l'heure du scénario. Le retour aux valeurs
    normales peut déjà avoir résolu l'épisode. Saisir une note, cliquer sur
    **Acknowledge** puis recharger. La note et l'heure d'acquittement restent

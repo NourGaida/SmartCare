@@ -42,7 +42,7 @@
       <div class="portal-label">PATIENT PORTAL</div>
       <nav class="navigation">
         <a href="#dashboard" data-route="dashboard"><svg class="icon"><use href="#i-grid"/></svg><span>Tableau de bord</span></a>
-        <a href="#history" data-route="history"><svg class="icon"><use href="#i-clock"/></svg><span>Tout l’historique</span></a>
+        <a href="#history" data-route="history"><svg class="icon"><use href="#i-clock"/></svg><span>Historique</span></a>
         <a href="#alerts" data-route="alerts"><svg class="icon"><use href="#i-bell"/></svg><span>Alerts</span><span id="nav-alert-count" class="nav-count" hidden>0</span></a>
         <a href="#device" data-route="device"><svg class="icon"><use href="#i-device"/></svg><span>Device</span></a>
       </nav>
@@ -74,7 +74,7 @@
             </div>
             <div id="history-content" hidden>
               <div class="table-toolbar">
-                <label>Time range <select id="history-range"><option value="15">Last 15 minutes</option><option value="60">Last hour</option><option value="today">Today</option><option value="all" selected>Tout l’historique</option></select></label>
+                <label>Time range <select id="history-range"><option value="15">Last 15 minutes</option><option value="60">Last hour</option><option value="today">Today</option><option value="1440" selected>Last 24 hours</option><option value="10080">Last 7 days</option></select></label>
                 <label>Signal quality <select id="history-quality"><option value="all">All readings</option><option value="good">Good signal</option><option value="invalid">Invalid signal</option></select></label>
                 <span id="history-total" class="muted"></span>
               </div>
@@ -84,6 +84,7 @@
               </div>
               <div class="table-scroll"><table><thead><tr><th scope="col">Date &amp; time</th><th scope="col">Heart rate</th><th scope="col">Blood oxygen</th><th scope="col">Signal quality</th><th scope="col">Source</th></tr></thead><tbody id="history-body"></tbody></table></div>
               <div class="pagination"><span id="page-label"></span><div><button class="button button-outline" id="previous-page">Previous</button><button class="button button-outline" id="next-page">Next</button></div></div>
+              <div class="care-actions"><button class="button button-outline" type="button" id="history-more" hidden>Load older readings</button></div>
             </div>
           </article>
         </section>

@@ -1,7 +1,11 @@
 package com.smartcare.api;
 
 import com.mongodb.MongoException;
+import com.smartcare.api.audit.Audited;
 import com.smartcare.api.ownership.AssignmentId;
+import com.smartcare.api.paging.InvalidQueryException;
+import com.smartcare.api.paging.Page;
+import com.smartcare.api.paging.PageQuery;
 import com.smartcare.api.persistence.DeviceOwnershipRepository;
 import com.smartcare.api.persistence.MlPrediction;
 import com.smartcare.api.persistence.MlPredictionRepository;
@@ -22,8 +26,8 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
+import java.time.Clock;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Set;
 
 /**
@@ -36,11 +40,10 @@ import java.util.Set;
 @Produces(MediaType.APPLICATION_JSON)
 public class MyPredictionsResource {
 
-    private static final int DEFAULT_LIMIT = 100;
-    private static final int MAX_LIMIT = 500;
-
     private final DeviceOwnershipRepository ownership;
     private final MlPredictionRepository predictions;
+    // Package-private, not public: WELD-000075. Tests move "now" to make windows deterministic.
+    Clock clock = Clock.systemUTC();
 
     protected MyPredictionsResource() {
         this.ownership = null;
@@ -54,7 +57,10 @@ public class MyPredictionsResource {
     }
 
     @GET
-    public Response get(@Context HttpServletRequest request, @QueryParam("limit") Integer limit) {
+    @Audited(value = "predictions.read", self = true, allowed = false)
+    public Response get(@Context HttpServletRequest request, @QueryParam("from") String from,
+                        @QueryParam("to") String to, @QueryParam("limit") String limit,
+                        @QueryParam("cursor") String cursor) {
         Object authenticated = request.getAttribute(SecurityFilter.IDENTITY_ATTR);
         if (!(authenticated instanceof AuthenticatedIdentity session)
                 || session.userId() == null || session.userId().isBlank()) {
@@ -63,8 +69,8 @@ public class MyPredictionsResource {
         if (!session.hasRole(Roles.PATIENT)) {
             return error(403, "forbidden", "Patient session required");
         }
-        int capped = limit == null ? DEFAULT_LIMIT : Math.min(Math.max(limit, 1), MAX_LIMIT);
         try {
+            PageQuery query = PageQuery.windowed(from, to, limit, cursor, clock);
             Set<String> assignmentIds = new LinkedHashSet<>();
             for (String deviceId : ownership.findDeviceIdsForPatient(session.userId())) {
                 String assignmentId = AssignmentId.of(deviceId, session.userId());
@@ -72,18 +78,16 @@ public class MyPredictionsResource {
                     assignmentIds.add(assignmentId);
                 }
             }
-            List<MlPrediction> found = predictions.findByAssignmentIds(assignmentIds, capped);
-            var rows = Json.createArrayBuilder();
-            for (MlPrediction prediction : found) {
-                rows.add(toJson(prediction));
-            }
+            Page<MlPrediction> page = predictions.findPage(assignmentIds, query);
             return json(200, Json.createObjectBuilder()
                     .add("experimental", true)
                     .add("mode", "shadow")
                     .add("disclaimer",
                             "Experimental anomaly scores for research only - not a clinical diagnosis.")
-                    .add("predictions", rows)
+                    .addAll(PageJson.of("predictions", page, query, MyPredictionsResource::toJson))
                     .build());
+        } catch (InvalidQueryException e) {
+            return error(400, e.code(), e.getMessage());
         } catch (MongoException | SchemaNotReadyException e) {
             return error(503, "predictions_unavailable", "Prediction history is unavailable");
         }

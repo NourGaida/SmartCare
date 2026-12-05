@@ -26,8 +26,11 @@ import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
 import java.lang.reflect.Proxy;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Date;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -83,6 +86,34 @@ class MyPredictionsResourceTest {
         predictions = new MlPredictionRepository(provider, schema);
         ownership = new DeviceOwnershipRepository(provider);
         resource = new MyPredictionsResource(ownership, predictions);
+        // The fixtures are inside the default window: the last 24 h before this "now".
+        resource.clock = Clock.fixed(Instant.parse("2026-01-01T12:00:00Z"), ZoneOffset.UTC);
+    }
+
+    @Test
+    void predictionsArePagedNewestFirstInsideTheWindow() {
+        insertOwnership("dev-a", "patient-A", Instant.parse("2025-12-01T00:00:00Z"), null);
+        Instant base = Instant.parse("2026-01-01T00:00:00Z");
+        for (int i = 0; i < 5; i++) {
+            insertPrediction("p" + i, "dev-a", "patient-A", base.plusSeconds(i));
+        }
+        insertPrediction("old", "dev-a", "patient-A", base.minusSeconds(86_400 * 2));
+        var patient = request(identity("patient-A", "PATIENT"));
+        JsonObject first = body(resource.get(patient, null, null, "2", null));
+        assertEquals(List.of("p4", "p3"), ids(first));
+        JsonObject second = body(resource.get(patient, null, null, "2", first.getString("nextCursor")));
+        assertEquals(List.of("p2", "p1"), ids(second));
+        JsonObject last = body(resource.get(patient, null, null, "2", second.getString("nextCursor")));
+        assertEquals(List.of("p0"), ids(last));
+        assertTrue(last.isNull("nextCursor"));
+        assertEquals(400, resource.get(patient, "2025-12-01T00:00:00Z", null, null, null).getStatus());
+        assertEquals(400, resource.get(patient, null, null, "0", null).getStatus());
+        assertEquals(400, resource.get(patient, null, null, null, "not-a-cursor").getStatus());
+    }
+
+    private static List<String> ids(JsonObject body) {
+        return body.getJsonArray("predictions").stream()
+                .map(value -> value.asJsonObject().getString("predictionId")).toList();
     }
 
     @Test
@@ -97,7 +128,7 @@ class MyPredictionsResourceTest {
         insertPrediction("ps-a", "dev-shared", "patient-A");
         insertPrediction("ps-b", "dev-shared", "patient-B");
 
-        JsonObject a = body(resource.get(request(identity("patient-A", "PATIENT")), null));
+        JsonObject a = body(resource.get(request(identity("patient-A", "PATIENT")), null, null, null, null));
         assertTrue(a.getBoolean("experimental"));
         assertEquals("shadow", a.getString("mode"));
         assertEquals(Set.of("pa1", "ps-a"), predictionIds(a));
@@ -109,13 +140,13 @@ class MyPredictionsResourceTest {
         }
 
         // The reassigned device's patient-B prediction must never appear for patient-A, and vice versa.
-        JsonObject b = body(resource.get(request(identity("patient-B", "PATIENT")), null));
+        JsonObject b = body(resource.get(request(identity("patient-B", "PATIENT")), null, null, null, null));
         assertEquals(Set.of("ps-b"), predictionIds(b));
     }
 
     @Test
     void unauthenticatedRequestIsUnauthorized() {
-        Response response = resource.get(request(null), null);
+        Response response = resource.get(request(null), null, null, null, null);
         assertEquals(401, response.getStatus());
         assertEquals("no-store", response.getHeaderString("Cache-Control"));
     }
@@ -123,13 +154,13 @@ class MyPredictionsResourceTest {
     @Test
     void nonPatientRolesAreForbidden() {
         for (String role : new String[] {"PROFESSIONAL", "ADMIN"}) {
-            assertEquals(403, resource.get(request(identity("actor", role)), null).getStatus());
+            assertEquals(403, resource.get(request(identity("actor", role)), null, null, null, null).getStatus());
         }
     }
 
     @Test
     void patientWithoutDevicesReceivesAnEmptyList() {
-        assertTrue(body(resource.get(request(identity("patient-empty", "PATIENT")), null))
+        assertTrue(body(resource.get(request(identity("patient-empty", "PATIENT")), null, null, null, null))
                 .getJsonArray("predictions").isEmpty());
     }
 
@@ -141,8 +172,12 @@ class MyPredictionsResourceTest {
     }
 
     private void insertPrediction(String predictionId, String deviceId, String patientId) {
+        insertPrediction(predictionId, deviceId, patientId, Instant.parse("2026-01-01T00:00:00Z"));
+    }
+
+    private void insertPrediction(String predictionId, String deviceId, String patientId, Instant createdAt) {
         predictions.save(new MlPrediction(predictionId, deviceId, AssignmentId.of(deviceId, patientId),
-                10, 14, 5, 0.3, 0.1, true, "abc", "shadow", false, Instant.parse("2026-01-01T00:00:00Z")));
+                10, 14, 5, 0.3, 0.1, true, "abc", "shadow", false, createdAt));
     }
 
     private static Set<String> predictionIds(JsonObject body) {

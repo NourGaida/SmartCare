@@ -8,6 +8,7 @@ import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.Indexes;
+import com.mongodb.client.model.Updates;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.bson.Document;
@@ -43,4 +44,13 @@ public class UserRepository {
     }
 
     public void insert(Document user) { collection.insertOne(user); }
+
+    /**
+     * Replaces a password hash only while it is still {@code current}, so an upgrade never
+     * overwrites a password changed in the meantime. Returns whether it was replaced.
+     */
+    public boolean replacePasswordHash(String userId, String current, String replacement) {
+        return collection.updateOne(Filters.and(Filters.eq("userId", userId), Filters.eq("passwordHash", current)),
+                Updates.set("passwordHash", replacement)).getModifiedCount() == 1;
+    }
 }

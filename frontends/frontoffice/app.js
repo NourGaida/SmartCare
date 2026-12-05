@@ -239,7 +239,7 @@ $('#login-form').addEventListener('submit', async event => {
     measurementHistory.reset();
     state.data = adapter.getReadings(); state.alerts = adapter.getAlerts(); state.scenario = 'normal'; state.paused = false;
     state.lastReceived = Date.now(); state.range = '15'; state.metric = 'hr'; state.inDemo = true;
-    $('#history-range').value = 'all'; $('#history-quality').value = 'all';
+    $('#history-range').value = '1440'; $('#history-quality').value = 'all';
     $$('[data-range]').forEach(button => { const selected = button.dataset.range === '15'; button.classList.toggle('selected', selected); button.setAttribute('aria-pressed', String(selected)); });
     $$('[data-metric]').forEach(button => { const selected = button.dataset.metric === 'hr'; button.classList.toggle('selected', selected); button.setAttribute('aria-pressed', String(selected)); });
     $('#app-shell').hidden = false; $('#welcome-screen').hidden = true;

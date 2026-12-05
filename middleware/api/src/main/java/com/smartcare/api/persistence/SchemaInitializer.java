@@ -1,6 +1,7 @@
 package com.smartcare.api.persistence;
 
 import com.smartcare.core.persistence.SchemaNotReadyException;
+import com.smartcare.core.audit.AuditCollection;
 import com.smartcare.core.persistence.CollectionNames;
 import com.smartcare.core.persistence.MongoProvider;
 
@@ -29,6 +30,8 @@ public class SchemaInitializer {
 
     private static final Logger LOG = Logger.getLogger(SchemaInitializer.class.getName());
     private static final int NAMESPACE_EXISTS = 48;
+    private static final int NAMESPACE_NOT_FOUND = 26;
+    private static final int INDEX_NOT_FOUND = 27;
 
     // API owns these collections. The users collection belongs to IAM
     // (IdentitySchemaInitializer); API only reads patient names from it.
@@ -38,6 +41,17 @@ public class SchemaInitializer {
     public static final String USERS = CollectionNames.USERS;
     public static final String ASSIGNMENTS = CollectionNames.ASSIGNMENTS;
     public static final String ML_PREDICTIONS = CollectionNames.ML_PREDICTIONS;
+    public static final String ALERTS = AlertRepository.COLLECTION;
+
+    // Paged reads sort by (time desc, _id desc). Each index below ends with _id so a page is
+    // read in index order without an in-memory sort; it makes its two-field prefix redundant.
+    static final String MEASUREMENT_PAGING_INDEX = "ix_patient_time_id";
+    static final String ALERT_PAGING_INDEX = "ix_alert_patient_time_id";
+    static final String PREDICTION_PAGING_INDEX = "ix_prediction_assignment_time_id";
+    private static final String[][] REPLACED_INDEXES = {
+            {MEASUREMENTS, "ix_patient_time"},
+            {ALERTS, "ix_alert_patient_time"},
+            {ML_PREDICTIONS, "ix_prediction_assignment_time"}};
 
     public static final String DUPLICATE_INDEX_NAME = "uq_device_boot_sequence";
     // The duplicate key is defined here only. Correctness relies on bootId changing
@@ -83,6 +97,12 @@ public class SchemaInitializer {
             ensureCollection(database, DEVICE_OWNERSHIP, deviceOwnershipValidator(), deviceOwnershipIndexes());
             ensureCollection(database, ASSIGNMENTS, assignmentsValidator(), assignmentsIndexes());
             ensureCollection(database, ML_PREDICTIONS, mlPredictionsValidator(), mlPredictionsIndexes());
+            ensureIndexes(database.getCollection(ALERTS), ALERTS, alertsIndexes());
+            // Both WARs write audit_events (insert only); both make sure it exists (ADR-0015).
+            AuditCollection.ensure(database);
+            for (String[] replaced : REPLACED_INDEXES) {
+                dropIndexIfPresent(database.getCollection(replaced[0]), replaced[1]);
+            }
             ready.set(true);
             return true;
         } catch (RuntimeException e) {
@@ -129,10 +149,24 @@ public class SchemaInitializer {
             LOG.info("Collection '" + name + "' already exists, validator updated");
         }
 
-        MongoCollection<Document> collection = database.getCollection(name);
+        ensureIndexes(database.getCollection(name), name, indexes);
+    }
+
+    private static void ensureIndexes(MongoCollection<Document> collection, String name, List<IndexModel> indexes) {
         for (IndexModel index : indexes) {
             String indexName = collection.createIndex(index.getKeys(), index.getOptions());
             LOG.info("Ensured index '" + indexName + "' on collection '" + name + "'");
+        }
+    }
+
+    private static void dropIndexIfPresent(MongoCollection<Document> collection, String indexName) {
+        try {
+            collection.dropIndex(indexName);
+            LOG.info("Dropped index '" + indexName + "', replaced by its paging index");
+        } catch (MongoCommandException e) {
+            if (e.getErrorCode() != INDEX_NOT_FOUND && e.getErrorCode() != NAMESPACE_NOT_FOUND) {
+                throw e;
+            }
         }
     }
 
@@ -175,8 +209,13 @@ public class SchemaInitializer {
         return List.of(
                 new IndexModel(DUPLICATE_INDEX_KEYS,
                         new IndexOptions().unique(true).name(DUPLICATE_INDEX_NAME)),
-                new IndexModel(new Document("patientId", 1).append("acquiredAt", -1),
-                        new IndexOptions().name("ix_patient_time")));
+                new IndexModel(new Document("patientId", 1).append("acquiredAt", -1).append("_id", -1),
+                        new IndexOptions().name(MEASUREMENT_PAGING_INDEX)));
+    }
+
+    private static List<IndexModel> alertsIndexes() {
+        return List.of(new IndexModel(new Document("patientId", 1).append("confirmedAt", -1).append("_id", -1),
+                new IndexOptions().name(ALERT_PAGING_INDEX)));
     }
 
     private static Document devicesValidator() {
@@ -267,7 +306,7 @@ public class SchemaInitializer {
                         new IndexOptions().unique(true).name("uq_prediction_id")),
                 new IndexModel(new Document("deviceId", 1).append("createdAt", -1),
                         new IndexOptions().name("ix_prediction_device_time")),
-                new IndexModel(new Document("assignmentId", 1).append("createdAt", -1),
-                        new IndexOptions().name("ix_prediction_assignment_time")));
+                new IndexModel(new Document("assignmentId", 1).append("createdAt", -1).append("_id", -1),
+                        new IndexOptions().name(PREDICTION_PAGING_INDEX)));
     }
 }

@@ -5,6 +5,7 @@ import com.mongodb.MongoClientSettings;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
+import com.smartcare.api.audit.AuditTrail;
 import com.smartcare.api.security.SecurityFilter;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.api.ingestion.DetectionEventHandler;
@@ -25,7 +26,9 @@ import org.junit.jupiter.api.*;
 import java.io.StringReader;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Date;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -71,7 +74,9 @@ class ConnectedCareResourceTest {
         measurements = new MeasurementRepository(provider, schema, null, null);
         detector = new DetectionEventHandler(measurements, alerts);
         resource = new CareResource(new CareRepository(database), measurements, alerts,
-                new SimulationService(measurements, new SimulationRunRepository(database)));
+                new SimulationService(measurements, new SimulationRunRepository(database)), new AuditTrail(database));
+        // The default measurement window is the last 24 h: "now" is one hour after the fixtures.
+        resource.clock = Clock.fixed(TIME.plusSeconds(3600), ZoneOffset.UTC);
         for (String patient : new String[] {P1, P2}) {
             database.getCollection("users").insertOne(new Document("userId", patient)
                     .append("email", patient + "@smartcare.invalid").append("displayName", patient)
@@ -91,13 +96,13 @@ class ConnectedCareResourceTest {
         assertEquals(200, assigned.getStatus());
         assertEquals("no-store", assigned.getHeaderString("Cache-Control"));
         assertEquals(1, json(assigned).getJsonArray("patients").size());
-        assertEquals(93, json(resource.patientMeasurements(staff, P1)).getJsonArray("measurements").getJsonObject(0).getInt("spo2"));
-        assertEquals(403, resource.patientMeasurements(staff, P2).getStatus());
-        assertEquals(403, resource.patientAlerts(staff, P2).getStatus());
+        assertEquals(93, json(measurementsOf(staff, P1)).getJsonArray("measurements").getJsonObject(0).getInt("spo2"));
+        assertEquals(403, measurementsOf(staff, P2).getStatus());
+        assertEquals(403, alertsOf(staff, P2).getStatus());
         assertEquals(403, resource.patients(session("admin", "ADMIN")).getStatus());
         assertEquals(401, resource.patients(session(null, null)).getStatus());
         database.getCollection("assignments").deleteOne(eq("professionalId", "staff"));
-        assertEquals(403, resource.patientMeasurements(staff, P1).getStatus());
+        assertEquals(403, measurementsOf(staff, P1).getStatus());
     }
 
     @Test
@@ -106,23 +111,23 @@ class ConnectedCareResourceTest {
         String alertId = UUID.randomUUID().toString();
         deliver(alertId, "ANOMALY_STARTED", "sensor-1", 1);
         deliver(alertId, "SUSTAINED_ANOMALY_CONFIRMED", "sensor-missing", 1);
-        assertTrue(json(resource.patientAlerts(staff, P1)).getJsonArray("alerts").isEmpty());
+        assertTrue(json(alertsOf(staff, P1)).getJsonArray("alerts").isEmpty());
         deliver(alertId, "SUSTAINED_ANOMALY_CONFIRMED", "sensor-1", 1);
         deliver(alertId, "SUSTAINED_ANOMALY_CONFIRMED", "sensor-1", 1);
-        assertEquals(1, json(resource.patientAlerts(staff, P1)).getJsonArray("alerts").size());
-        assertTrue(json(resource.myAlerts(session(P2, "PATIENT"))).getJsonArray("alerts").isEmpty());
+        assertEquals(1, json(alertsOf(staff, P1)).getJsonArray("alerts").size());
+        assertTrue(json(myAlertsOf(session(P2, "PATIENT"))).getJsonArray("alerts").isEmpty());
         assertEquals(403, resource.acknowledge(session(P1, "PATIENT"), P1, alertId, "{\"note\":\"OK\"}").getStatus());
         assertEquals(400, resource.acknowledge(staff, P1, alertId, "{\"note\":\" \"}").getStatus());
         assertEquals(200, resource.acknowledge(staff, P1, alertId, "{\"note\":\"Reviewed\"}").getStatus());
         assertEquals(200, resource.acknowledge(staff, P1, alertId, "{\"note\":\"Replay\"}").getStatus());
-        JsonObject fresh = json(resource.patientAlerts(staff, P1)).getJsonArray("alerts").getJsonObject(0);
+        JsonObject fresh = json(alertsOf(staff, P1)).getJsonArray("alerts").getJsonObject(0);
         assertEquals("Reviewed", fresh.getString("note"));
         assertEquals("open", fresh.getString("status"));
         assertFalse(fresh.isNull("acknowledgedAt"));
-        assertFalse(json(resource.myAlerts(session(P1, "PATIENT"))).getJsonArray("alerts").getJsonObject(0).containsKey("note"));
+        assertFalse(json(myAlertsOf(session(P1, "PATIENT"))).getJsonArray("alerts").getJsonObject(0).containsKey("note"));
         save(P1, "sensor-1", 2, 98);
         deliver(UUID.randomUUID().toString(), "ANOMALY_RESOLVED", "sensor-1", 2);
-        JsonObject resolved = json(resource.patientAlerts(staff, P1)).getJsonArray("alerts").getJsonObject(0);
+        JsonObject resolved = json(alertsOf(staff, P1)).getJsonArray("alerts").getJsonObject(0);
         assertEquals("resolved", resolved.getString("status"));
         assertEquals(fresh.getString("acknowledgedAt"), resolved.getString("acknowledgedAt"));
     }
@@ -140,6 +145,18 @@ class ConnectedCareResourceTest {
         detector.handle(event.build().toString().getBytes(StandardCharsets.UTF_8));
     }
 
+    private Response measurementsOf(HttpServletRequest request, String patient) {
+        return resource.patientMeasurements(request, patient, null, null, null, null);
+    }
+
+    private Response alertsOf(HttpServletRequest request, String patient) {
+        return resource.patientAlerts(request, patient, null, null, null, null, null);
+    }
+
+    private Response myAlertsOf(HttpServletRequest request) {
+        return resource.myAlerts(request, null, null, null, null, null);
+    }
+
     private static JsonObject json(Response response) {
         try (var reader = Json.createReader(new StringReader(response.getEntity().toString()))) {
             return reader.readObject();
@@ -151,6 +168,7 @@ class ConnectedCareResourceTest {
         return (HttpServletRequest) Proxy.newProxyInstance(HttpServletRequest.class.getClassLoader(),
                 new Class<?>[]{HttpServletRequest.class}, (proxy, method, args) -> {
                     if (method.getName().equals("getAttribute") && SecurityFilter.IDENTITY_ATTR.equals(args[0])) return session;
+                    if (method.getName().equals("setAttribute")) return null; // the audit trail marks its write-ahead event
                     throw new UnsupportedOperationException(method.getName());
                 });
     }
