@@ -22,6 +22,13 @@ class AssignmentIdTest {
     }
 
     @Test
+    void keepsTheStoredIdentifierFormatStable() {
+        // Pinned: SHA-256 over UTF-8 "device-1" + U+0000 + "patient-A", base64url, first 22 chars.
+        // Stored assignment ids depend on these exact bytes; any change here orphans existing data.
+        assertEquals("a1_ThzTRt6gTs4Ow2Qtyej1fl", AssignmentId.of("device-1", "patient-A"));
+    }
+
+    @Test
     void changesWhenTheDeviceIsReassignedToAnotherPatient() {
         assertNotEquals(
                 AssignmentId.of("device-1", "patient-A"),
