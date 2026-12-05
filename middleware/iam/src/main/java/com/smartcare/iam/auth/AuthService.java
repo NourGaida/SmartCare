@@ -16,6 +16,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
 @ApplicationScoped
@@ -24,6 +25,7 @@ public class AuthService {
     static final int MAX_ATTEMPTS = 5;
     static final long WINDOW_MINUTES = 15;
     static final String INVALID_CREDENTIALS = "invalid_credentials";
+    private static final Logger LOG = Logger.getLogger(AuthService.class.getName());
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
     private final UserRepository users;
@@ -31,6 +33,7 @@ public class AuthService {
     private final PasswordHasher hasher;
     private final SessionService sessions;
     private final AuditTrail audit;
+    private volatile String dummyHash;
 
     protected AuthService() { this.users=null; this.attempts=null; this.hasher=null; this.sessions=null; this.audit=null; }
 
@@ -52,8 +55,8 @@ public class AuthService {
         }
 
         Document userDoc = users.findByEmail(normEmail).orElse(null);
-        // constant work: always verify against something
-        String hash = userDoc == null ? hasher.hash("dummy-password") : userDoc.getString("passwordHash");
+        // Constant work: an unknown email costs one verification, like a known one.
+        String hash = userDoc == null ? dummyHash() : userDoc.getString("passwordHash");
         boolean ok = hasher.verify(password == null ? "" : password, hash);
         boolean active = userDoc != null && Boolean.TRUE.equals(userDoc.getBoolean("active", false));
         if (userDoc == null || !ok || !active) {
@@ -68,6 +71,7 @@ public class AuthService {
         String role = userDoc.getString("role");
         // Write-ahead: no audit event, no session (503).
         audit.require(AuditTrail.account(AuditTrail.LOGIN_SUCCESS, userId, role, userId, 200));
+        upgrade(userId, password, hash);
         attempts.reset("email:" + normEmail);
         attempts.reset("ip:" + ip);
         return sessions.create(userId, role);
@@ -104,6 +108,31 @@ public class AuthService {
             throw error;
         }
         return userId;
+    }
+
+    /**
+     * The password is known only now: a hash made with an older iteration count is replaced by
+     * one with the current count. A failed upgrade never fails the login; the next login retries.
+     */
+    private void upgrade(String userId, String password, String hash) {
+        if (!hasher.needsRehash(hash)) {
+            return;
+        }
+        try {
+            users.replacePasswordHash(userId, hash, hasher.hash(password));
+        } catch (RuntimeException e) {
+            LOG.warning("Password hash upgrade failed (" + e.getClass().getSimpleName() + "); the next login retries.");
+        }
+    }
+
+    /** Made once per deployment with the current count, so unknown emails cost one verification. */
+    private String dummyHash() {
+        String hash = dummyHash;
+        if (hash == null) {
+            hash = hasher.hash(UUID.randomUUID().toString());
+            dummyHash = hash;
+        }
+        return hash;
     }
 
     private static LoginException validate(String displayName, String normalizedEmail, String password) {

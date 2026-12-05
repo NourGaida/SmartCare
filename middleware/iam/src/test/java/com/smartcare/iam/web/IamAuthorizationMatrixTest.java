@@ -69,6 +69,8 @@ class IamAuthorizationMatrixTest {
     private static final List<String> A = List.of("patient-a", "patient-a@smartcare.invalid", "Alice Matrix");
     private static final List<String> B = List.of("patient-b", "patient-b@smartcare.invalid", "Bruno Matrix");
     private static final String ANY = "<any account>";
+    // A low count keeps the matrix fast; seed and login use the same one, so no hash is upgraded.
+    private static final int TEST_ITERATIONS = 2_000;
 
     private static MongoClient client;
     private static MongoDatabase database;
@@ -354,7 +356,7 @@ class IamAuthorizationMatrixTest {
     private SessionService seed() {
         database.drop();
         new IdentitySchemaInitializer(database).initialize();
-        Pbkdf2PasswordHasher hasher = new Pbkdf2PasswordHasher();
+        Pbkdf2PasswordHasher hasher = new Pbkdf2PasswordHasher(TEST_ITERATIONS);
         users = new UserRepository(database);
         user(A, Roles.PATIENT, hasher.hash("matrix-password-a"));
         user(B, Roles.PATIENT, hasher.hash("matrix-password-b"));
@@ -373,7 +375,7 @@ class IamAuthorizationMatrixTest {
         };
         IdentityService identities = new IdentityService(sessions, users);
         AuthResource auth = new AuthResource();
-        auth.authService = new AuthService(users, new LoginAttemptRepository(database), new Pbkdf2PasswordHasher(),
+        auth.authService = new AuthService(users, new LoginAttemptRepository(database), new Pbkdf2PasswordHasher(TEST_ITERATIONS),
                 sessions, trail);
         auth.sessionService = sessions;
         auth.audit = trail;

@@ -22,7 +22,7 @@ using System;
 using System.Security.Cryptography;
 public static class ScHasherV2 {
     public static string Hash(string password) {
-        const int iterations = 210000;
+        const int iterations = 600000; // Pbkdf2PasswordHasher.ITERATIONS (TASK 04)
         byte[] salt = new byte[16];
         using (var rng = RandomNumberGenerator.Create()) { rng.GetBytes(salt); }
         byte[] derived;
