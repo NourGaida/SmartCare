@@ -1,15 +1,13 @@
-# SmartCare native WildFly configuration (no Caddy, no Nginx, no Node-RED).
-# Applied once at image build time against an embedded server; runtime values come
-# from environment variables so no secret is baked into the image.
+# SmartCare edge + API JVM ("wildfly" in Compose): the only public service.
+# Operations only: the Dockerfile wraps base.cli + this file in one batch against an embedded
+# server and writes standalone-edge.xml at image build time. Runtime values come from
+# environment variables, so no secret is baked into the image.
 #
 #   SMARTCARE_KEYSTORE_PATH       PKCS#12 key store with the public certificate chain
 #   SMARTCARE_KEYSTORE_PASSWORD   its password (also used for the private key entry)
 #   SMARTCARE_HSTS                Strict-Transport-Security value (default one year)
 #   SMARTCARE_ACME_WEBROOT        directory served at /.well-known/acme-challenge/
-#
-embed-server --server-config=standalone.xml --std-out=discard
-
-batch
+#   SMARTCARE_IAM_HOST            host name of the IAM JVM on the private network (wildfly-iam)
 
 # --- TLS: Elytron key store -> key manager -> server SSL context -> Undertow HTTPS --------
 /subsystem=elytron/key-store=smartcareKS:add(path="${env.SMARTCARE_KEYSTORE_PATH:/opt/smartcare/tls/keystore.p12}", type=PKCS12, credential-reference={clear-text="${env.SMARTCARE_KEYSTORE_PASSWORD}"})
@@ -17,10 +15,11 @@ batch
 /subsystem=elytron/server-ssl-context=smartcareSSC:add(key-manager=smartcareKM, protocols=["TLSv1.3","TLSv1.2"], cipher-suite-filter="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256", cipher-suite-names="TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256")
 /subsystem=undertow/server=default-server/https-listener=https:write-attribute(name=ssl-context, value=smartcareSSC)
 
-# WildFly faces clients directly: never trust X-Forwarded-* headers.
+# The edge faces clients directly: never trust X-Forwarded-* headers from them.
 /subsystem=undertow/server=default-server/http-listener=default:write-attribute(name=proxy-address-forwarding, value=false)
 
-# --- Response headers: HSTS on every HTTPS response (pages, API, redirects, errors) ------
+# --- Response headers: HSTS on every HTTPS response (pages, API, IAM, redirects, errors) --
+# The IAM JVM sets none of these: the edge adds them to proxied responses too.
 /subsystem=undertow/configuration=filter/response-header=hsts:add(header-name="Strict-Transport-Security", header-value="${env.SMARTCARE_HSTS:max-age=31536000}")
 /subsystem=undertow/server=default-server/host=default-host/filter-ref=hsts:add(predicate="secure", priority=1)
 /subsystem=undertow/configuration=filter/response-header=nosniff:add(header-name="X-Content-Type-Options", header-value="nosniff")
@@ -35,17 +34,17 @@ batch
 /subsystem=undertow/server=default-server/host=default-host/filter-ref=permissions-policy:add(priority=6)
 
 # --- Routing ------------------------------------------------------------------------------
-# Plain HTTP only serves ACME challenges and loopback traffic (API -> IAM introspection);
+# Plain HTTP only serves ACME challenges and loopback traffic (the container healthcheck);
 # everything else is redirected to HTTPS on the standard port.
 /subsystem=undertow/configuration=filter/expression-filter=https-redirect:add(expression="redirect('https://%v%U%q')")
 /subsystem=undertow/server=default-server/host=default-host/filter-ref=https-redirect:add(predicate="not secure and not path-prefix('/.well-known/acme-challenge') and not regex(pattern='^(127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1)$', value=%a, full-match=true)", priority=10)
 
-# The IAM introspection endpoint is private: hidden from every non-loopback client.
+# IAM's internal API is never served through the edge, from any source, the host included:
+# the API JVM reaches it directly on the IAM JVM's internal listener (wildfly-iam:8081).
 /subsystem=undertow/configuration=filter/expression-filter=private-iam:add(expression="response-code(404)")
-/subsystem=undertow/server=default-server/host=default-host/filter-ref=private-iam:add(predicate="path-prefix('/iam/api/internal') and not regex(pattern='^(127\\.0\\.0\\.1|0:0:0:0:0:0:0:1|::1)$', value=%a, full-match=true)", priority=11)
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=private-iam:add(predicate="path-prefix('/iam/api/internal')", priority=11)
 
 # "/" opens the patient portal (the PWAs stay at /smartcare/frontends/...).
-/subsystem=undertow/server=default-server/host=default-host/location=\/:remove
 /subsystem=undertow/configuration=filter/expression-filter=root-redirect:add(expression="redirect('/smartcare/frontends/frontoffice/')")
 /subsystem=undertow/server=default-server/host=default-host/filter-ref=root-redirect:add(predicate="path('/')", priority=20)
 
@@ -53,12 +52,11 @@ batch
 /subsystem=undertow/configuration=handler/file=acme-challenge:add(path="${env.SMARTCARE_ACME_WEBROOT:/opt/smartcare/acme}/.well-known/acme-challenge", directory-listing=false)
 /subsystem=undertow/server=default-server/host=default-host/location=\/.well-known\/acme-challenge:add(handler=acme-challenge)
 
-# --- Deployments: stable, explicit, survive container re-creation --------------------------
-# Release tooling writes smartcare-api.war / smartcare-iam.war plus .dodeploy markers into
-# the mounted deployments directory; nothing is auto-deployed by accident.
-/subsystem=deployment-scanner/scanner=default:write-attribute(name=auto-deploy-zipped, value=false)
-/subsystem=deployment-scanner/scanner=default:write-attribute(name=scan-interval, value=2000)
-/subsystem=deployment-scanner/scanner=default:write-attribute(name=deployment-timeout, value=300)
-
-run-batch
-stop-embedded-server
+# --- /iam -> IAM JVM ----------------------------------------------------------------------
+# Undertow's built-in reverse proxy. It replaces any X-Forwarded-For/-Proto/-Host/-Port sent
+# by the client with its own values, so the IAM JVM (which trusts them on 8080 only) sees the
+# real client address and "https". Same public origin, so the session cookie is unchanged.
+/socket-binding-group=standard-sockets/remote-destination-outbound-socket-binding=iam-http:add(host="${env.SMARTCARE_IAM_HOST:wildfly-iam}", port=8080)
+/subsystem=undertow/configuration=handler/reverse-proxy=iam-proxy:add(max-request-time=30000, connection-idle-timeout=60, problem-server-retry=5)
+/subsystem=undertow/configuration=handler/reverse-proxy=iam-proxy/host=iam:add(outbound-socket-binding=iam-http, scheme=http, path="/iam", instance-id=iam)
+/subsystem=undertow/server=default-server/host=default-host/location=\/iam:add(handler=iam-proxy)

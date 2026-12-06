@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Returns a server moved by migrate-to-two-jvms.sh to the one-JVM stack (TASK 03, ADR-0017).
+#
+#   sudo deploy/scripts/rollback-to-one-jvm.sh --yes
+#
+# It stops the two-JVM containers, starts deploy/rollback/docker-compose.one-jvm.yml with the
+# image kept by the migration (smartcare/wildfly-native:pre-two-jvm), writes the one-jvm
+# layout, then installs the current release into the one-JVM deployments directory with
+# deploy-release.sh, which checks it through the public listener. Same project and volumes:
+# no MongoDB document is changed, and sessions stay valid. The one-JVM stack uses the
+# smartcare-app MongoDB account, which the migration keeps until the "finalise" step.
+set -Eeuo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+data="${SMARTCARE_DATA_DIR:-/srv/smartcare}"
+env_file="${SMARTCARE_ENV_FILE:-$data/smartcare.env}"
+deploy_user="${DEPLOY_USER:-${SUDO_USER:-ubuntu}}"
+kept_image="smartcare/wildfly-native:pre-two-jvm"
+
+log() { printf '%s rollback-to-one-jvm: %s\n' "$(date -u +%FT%TZ)" "$*"; }
+die() { log "ERROR: $*"; exit 1; }
+
+[ "${1:-}" = "--yes" ] || die "this stops the two-JVM stack; run with --yes"
+[ "$(id -u)" = 0 ] || die "run as root (sudo)"
+[ -s "$env_file" ] || die "environment file not found: $env_file"
+docker image inspect "$kept_image" >/dev/null 2>&1 || die "$kept_image is missing: this server was not migrated by migrate-to-two-jvms.sh"
+grep -q '^MONGO_APP_PASSWORD=..*' "$env_file" || die "MONGO_APP_PASSWORD is empty in $env_file: the one-JVM stack needs the smartcare-app account"
+[ -L "$data/releases/current" ] || die "no current release in $data/releases"
+
+two_jvm=(docker compose --env-file "$repo/deploy/versions.env" --env-file "$env_file" -f "$repo/deploy/docker-compose.yml")
+one_jvm=(docker compose --env-file "$repo/deploy/versions.env" --env-file "$env_file" -f "$repo/deploy/rollback/docker-compose.one-jvm.yml")
+profiles=()
+docker ps --format '{{.Names}}' | grep -qx smartcare-ml-api && profiles=(--profile ml)
+"${one_jvm[@]}" config --quiet || die "the one-JVM Compose file does not validate with $env_file"
+
+log "1/3 stopping the two-JVM containers (volumes are kept)"
+"${two_jvm[@]}" --profile ml down --remove-orphans
+
+log "2/3 starting the one-JVM stack with $kept_image"
+"${one_jvm[@]}" "${profiles[@]}" up -d --remove-orphans
+echo one-jvm > "$data/stack-layout"
+chown "$deploy_user:$deploy_user" "$data/stack-layout"
+mkdir -p "$data/deployments"
+
+log "3/3 installing release $(basename "$(readlink -f "$data/releases/current")") into the one JVM"
+runuser -u "$deploy_user" -- env SMARTCARE_DATA_DIR="$data" SMARTCARE_ENV_FILE="$env_file" \
+  SMARTCARE_VERIFY_TLS="${SMARTCARE_VERIFY_TLS:-true}" \
+  bash -c 'set -a; . "$SMARTCARE_ENV_FILE"; set +a; exec "$0" "$1"' \
+  "$here/deploy-release.sh" "$(readlink -f "$data/releases/current")"
+
+log "DONE: the one-JVM stack is serving again. deployments/api and deployments/iam are kept;"
+log "migrate-to-two-jvms.sh --yes can be run again."

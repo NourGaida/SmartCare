@@ -20,10 +20,19 @@ systemctl enable --now docker
 usermod -aG docker "$deploy_user"
 
 install -d -m 0750 -o "$deploy_user" -g "$deploy_user" "$data" "$data/releases"
-install -d -m 0770 -o "$container_uid" -g "$deploy_user" "$data/deployments" "$data/tls"
+# Two JVMs (ADR-0017): each one scans its own deployments directory.
+install -d -m 0770 -o "$container_uid" -g "$deploy_user" "$data/deployments" "$data/deployments/api" "$data/deployments/iam" "$data/tls"
 install -d -m 0755 -o "$deploy_user" -g "$deploy_user" "$data/acme" "$data/acme/.well-known" "$data/acme/.well-known/acme-challenge"
 install -d -m 0750 -o 1883 -g "$deploy_user" "$data/mosquitto"
+# Service-token files, one directory per JVM, mounted read-only (rotate-service-token.sh).
+install -d -m 0700 -o "$container_uid" -g "$container_uid" "$data/secrets" "$data/secrets/api" "$data/secrets/iam"
 [ -f "$data/smartcare.env" ] || install -m 0600 -o "$deploy_user" -g "$deploy_user" /dev/null "$data/smartcare.env"
+# A new host starts with two JVMs. A host that already runs the one-JVM stack (WARs directly in
+# deployments/) keeps its layout until migrate-to-two-jvms.sh moves it.
+if [ ! -f "$data/stack-layout" ] && ! ls "$data"/deployments/smartcare-*.war >/dev/null 2>&1; then
+  echo two-jvm > "$data/stack-layout"
+  chown "$deploy_user:$deploy_user" "$data/stack-layout"
+fi
 
 # Only SSH, HTTP (ACME + redirect) and HTTPS reach the host. MongoDB, MQTT, the WildFly
 # management port (9990) and the old Caddy/Node-RED ports stay closed.
@@ -35,5 +44,6 @@ ufw allow 443/tcp
 ufw --force enable
 
 echo "Host ready. Next: fill $data/smartcare.env (see deploy/.env.example), run"
-echo "deploy/scripts/mqtt-passwords.sh, start the stack, then deploy/scripts/issue-certificate.sh."
+echo "deploy/scripts/mqtt-passwords.sh and deploy/scripts/rotate-service-token.sh --init,"
+echo "start the stack, then deploy/scripts/issue-certificate.sh (deploy/README.md)."
 echo "Also restrict the Lightsail instance firewall to TCP 22, 80 and 443."

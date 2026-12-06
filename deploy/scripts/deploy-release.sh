@@ -11,6 +11,13 @@
 # moves after every check has passed. WildFly picks the WARs up from the
 # bind-mounted deployments directory, so they survive container re-creation.
 #
+# Layout ($SMARTCARE_DATA_DIR/stack-layout, written by bootstrap-host.sh, migrate-to-two-jvms.sh
+# and rollback-to-one-jvm.sh; no file means one-jvm):
+#   two-jvm  deployments/api/smartcare-api.war and deployments/iam/smartcare-iam.war, one
+#            directory per JVM (ADR-0017)
+#   one-jvm  deployments/smartcare-api.war and deployments/smartcare-iam.war, both in one JVM
+# The WARs run in either layout, so CD can deploy a release before the server is migrated.
+#
 # Environment:
 #   SMARTCARE_DATA_DIR      default /srv/smartcare
 #   SMARTCARE_PUBLIC_HOST   host name in the certificate (checks run against 127.0.0.1)
@@ -48,9 +55,18 @@ if [ -n "${EXPECTED_SHA:-}" ] && [ "$sha" != "$EXPECTED_SHA" ]; then
 fi
 
 # --- 2. One deployment at a time on this host --------------------------------------------
-mkdir -p "$deployments" "$releases"
+layout=one-jvm
+[ -f "$data/stack-layout" ] && layout=$(tr -d '[:space:]' < "$data/stack-layout")
+case "$layout" in
+  one-jvm) mkdir -p "$deployments" ;;
+  two-jvm) [ -d "$deployments/api" ] && [ -d "$deployments/iam" ] \
+             || die "layout two-jvm needs $deployments/api and $deployments/iam (see bootstrap-host.sh)" ;;
+  *) die "unknown layout '$layout' in $data/stack-layout (expected one-jvm or two-jvm)" ;;
+esac
+mkdir -p "$releases"
 exec 9>"$data/.deploy.lock"
 flock --nonblock 9 || die "another deployment is running"
+log "stack layout: $layout"
 
 previous=""
 [ -L "$releases/current" ] && previous=$(readlink -f "$releases/current")
@@ -61,24 +77,30 @@ fi
 if [ "$(readlink -f "$bundle")" != "$(readlink -f "$target" 2>/dev/null || true)" ]; then
   rm -rf "$target"; mkdir -p "$target"
   cp -f "$bundle"/*.war "$bundle/release.json" "$bundle/SHA256SUMS" "$target/"
-  cp -f "$bundle"/*.jar "$target/" 2>/dev/null || true
+  cp -f "$bundle"/*.jar "$bundle"/*.tar.gz "$target/" 2>/dev/null || true
 fi
 
 # --- helpers -------------------------------------------------------------------------------
+dir_of() {        # dir_of <name>: the deployments directory the JVM running <name> scans
+  if [ "$layout" = two-jvm ]; then echo "$deployments/$1"; else echo "$deployments"; fi
+}
+
 install_app() {   # install_app <name> <war>  (name: api|iam)
-  local name="smartcare-$1.war" war="$2"
-  rm -f "$deployments/$name".{deployed,failed,undeployed,skipdeploy,isdeploying,isundeploying,pending,dodeploy}
-  cp -f "$war" "$deployments/.$name.partial"
-  mv -f "$deployments/.$name.partial" "$deployments/$name"
-  touch "$deployments/$name.dodeploy"
+  local name="smartcare-$1.war" war="$2" dir
+  dir=$(dir_of "$1")
+  rm -f "$dir/$name".{deployed,failed,undeployed,skipdeploy,isdeploying,isundeploying,pending,dodeploy}
+  cp -f "$war" "$dir/.$name.partial"
+  mv -f "$dir/.$name.partial" "$dir/$name"
+  touch "$dir/$name.dodeploy"
 }
 
 wait_deployed() { # wait_deployed <name>
-  local name="smartcare-$1.war" waited=0
+  local name="smartcare-$1.war" waited=0 dir
+  dir=$(dir_of "$1")
   while [ "$waited" -lt "$timeout" ]; do
-    [ -e "$deployments/$name.deployed" ] && [ ! -e "$deployments/$name.dodeploy" ] && return 0
-    if [ -e "$deployments/$name.failed" ]; then
-      log "$name failed to deploy:"; { sed "s/^/    /" "$deployments/$name.failed" | head -n 20; echo; } || true
+    [ -e "$dir/$name.deployed" ] && [ ! -e "$dir/$name.dodeploy" ] && return 0
+    if [ -e "$dir/$name.failed" ]; then
+      log "$name failed to deploy:"; { sed "s/^/    /" "$dir/$name.failed" | head -n 20; echo; } || true
       return 1
     fi
     sleep 2; waited=$((waited + 2))
@@ -111,7 +133,8 @@ verify_release() {
   # A made-up cookie must reach IAM through the private introspection call and come back
   # 401. A 503 here means API cannot reach IAM or the service tokens differ.
   expect 401 /smartcare/api/patients '' --cookie 'SMARTCARE_SESSION=release-probe-not-a-session' &&
-  expect 404 /iam/api/internal/sessions/introspect '' || return 1
+  expect 404 /iam/api/internal/sessions/introspect '' &&
+  expect 404 /iam/api/internal/v1/sessions/introspect '' || return 1
   if [[ "$base" == https://* ]] && ! grep -qi '^strict-transport-security:' /tmp/smartcare-headers.$$; then
     log "HSTS header missing on HTTPS responses"; return 1
   fi

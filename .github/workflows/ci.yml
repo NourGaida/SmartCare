@@ -90,16 +90,29 @@ jobs:
           set -euo pipefail
           mkdir -p release
           cp middleware/core/target/core-1.0.jar middleware/api/target/api-1.0.war middleware/iam/target/iam-1.0.war release/
+          # The stack definition of this commit: two-JVM Compose file, WildFly image recipe,
+          # MongoDB and broker configuration, server scripts (ADR-0017).
+          git archive --format=tar.gz -o release/deploy-stack.tar.gz HEAD deploy
+          tar -tzf release/deploy-stack.tar.gz > stack.list
+          for f in deploy/docker-compose.yml deploy/versions.env deploy/wildfly/Dockerfile deploy/wildfly/edge.cli \
+                   deploy/wildfly/iam.cli deploy/scripts/deploy-release.sh deploy/scripts/migrate-to-two-jvms.sh \
+                   deploy/scripts/rollback-to-one-jvm.sh deploy/rollback/docker-compose.one-jvm.yml; do
+            grep -qx "$f" stack.list || { echo "::error::$f missing from deploy-stack.tar.gz"; exit 1; }
+          done
+          wildfly_image=$(grep '^WILDFLY_IMAGE=' deploy/versions.env | cut -d= -f2)
           cat > release/release.json <<JSON
           {
             "commit": "${GITHUB_SHA}",
             "ref": "${GITHUB_REF}",
             "ciRunId": "${GITHUB_RUN_ID}",
             "builtAt": "$(date -u +%FT%TZ)",
-            "artifacts": ["core-1.0.jar", "api-1.0.war", "iam-1.0.war"]
+            "contractVersion": 1,
+            "layouts": ["two-jvm", "one-jvm"],
+            "wildflyImage": "${wildfly_image}",
+            "artifacts": ["core-1.0.jar", "api-1.0.war", "iam-1.0.war", "deploy-stack.tar.gz"]
           }
           JSON
-          (cd release && sha256sum core-1.0.jar api-1.0.war iam-1.0.war release.json > SHA256SUMS && cat SHA256SUMS)
+          (cd release && sha256sum core-1.0.jar api-1.0.war iam-1.0.war deploy-stack.tar.gz release.json > SHA256SUMS && cat SHA256SUMS)
 
       - name: Upload release bundle
         uses: actions/upload-artifact@v4
@@ -227,14 +240,25 @@ jobs:
             MQTT_API_PASSWORD=x MQTT_DETECTOR_PASSWORD=x MQTT_ML_PASSWORD=x > ci.env
           docker compose --env-file deploy/versions.env --env-file ci.env -f deploy/docker-compose.yml --profile ml config --quiet
 
-      - name: Build the WildFly image (applies smartcare-native.cli to the real server)
-        run: docker build -f deploy/wildfly/Dockerfile --build-arg WILDFLY_IMAGE="$(grep '^WILDFLY_IMAGE=' deploy/versions.env | cut -d= -f2)" -t smartcare/wildfly-native:ci .
+      - name: Build the WildFly image once, with the edge and IAM configurations applied to the real server
+        run: |
+          set -euo pipefail
+          docker build -f deploy/wildfly/Dockerfile --build-arg WILDFLY_IMAGE="$(grep '^WILDFLY_IMAGE=' deploy/versions.env | cut -d= -f2)" -t smartcare/wildfly:ci .
+          docker run --rm --entrypoint ls smartcare/wildfly:ci /opt/jboss/wildfly/standalone/configuration > configs.txt
+          grep -qx standalone-edge.xml configs.txt
+          grep -qx standalone-iam.xml configs.txt
+          echo "JDK in the WildFly image (ADR-0017):"
+          docker run --rm --entrypoint java smartcare/wildfly:ci -version 2>&1 | tee java-version.txt
+          grep -q 'version "25' java-version.txt
+          grep -q 'HotSpot' java-version.txt
+          # An unknown role is refused before WildFly starts.
+          if docker run --rm -e SMARTCARE_ROLE=both smartcare/wildfly:ci; then echo "::error::unknown role accepted"; exit 1; fi
 
   release-smoke:
     name: Release bundle on the native stack (HTTPS, IAM, MQTT, rollback)
     needs: [java, deploy-config]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -248,8 +272,10 @@ jobs:
         run: |
           set -euo pipefail
           data="$RUNNER_TEMP/srv"
-          mkdir -p "$data"/{deployments,releases,tls,acme/.well-known/acme-challenge,mosquitto}
-          chmod 0777 "$data/deployments" "$data/tls"
+          mkdir -p "$data"/{deployments/api,deployments/iam,releases,tls,acme/.well-known/acme-challenge,mosquitto}
+          chmod 0777 "$data/deployments/api" "$data/deployments/iam" "$data/tls"
+          # A new host runs two JVMs (bootstrap-host.sh writes the same marker).
+          echo two-jvm > "$data/stack-layout"
           secret() { openssl rand -hex 24; }
           device_password=$(secret)
           {
@@ -273,8 +299,8 @@ jobs:
         # The runner's sudo ignores -E, so pass the one variable the script needs explicitly.
         run: sudo env SMARTCARE_DATA_DIR="$SMARTCARE_DATA_DIR" deploy/scripts/mqtt-passwords.sh "sc-ci-001:${DEVICE_PASSWORD}"
 
-      - name: Start WildFly, MongoDB, Mosquitto and the rule worker (no Caddy, no Node-RED)
-        run: $COMPOSE up -d --build wildfly mongodb mosquitto detector
+      - name: Start both WildFly JVMs, MongoDB, Mosquitto and the rule worker (no Caddy, no Node-RED)
+        run: $COMPOSE up -d --build wildfly wildfly-iam mongodb mosquitto detector
 
       - name: Deploy the bundle with the production script
         run: |
@@ -282,7 +308,7 @@ jobs:
           SMARTCARE_VERIFY_TLS=false EXPECTED_SHA="$GITHUB_SHA" deploy/scripts/deploy-release.sh release
 
       - name: "Measure: memory after startup"
-        run: bash deploy/tests/measure-stack.sh memory after-startup smartcare-wildfly smartcare-mongodb smartcare-mosquitto smartcare-detector
+        run: bash deploy/tests/measure-stack.sh memory after-startup smartcare-wildfly smartcare-wildfly-iam smartcare-mongodb smartcare-mosquitto smartcare-detector
 
       - name: End-to-end patient flow through IAM, API and direct MQTT ingestion
         run: |
@@ -377,8 +403,8 @@ jobs:
 
       - name: "Measure: memory after the smoke flow, and request latency with introspection"
         run: |
-          bash deploy/tests/measure-stack.sh memory after-smoke smartcare-wildfly smartcare-mongodb smartcare-mosquitto smartcare-detector
-          bash deploy/tests/measure-stack.sh latency one-jvm 100
+          bash deploy/tests/measure-stack.sh memory after-smoke smartcare-wildfly smartcare-wildfly-iam smartcare-mongodb smartcare-mosquitto smartcare-detector
+          bash deploy/tests/measure-stack.sh latency two-jvm 100
 
       - name: HTTPS, HSTS and redirect behaviour of the native listener
         run: |
@@ -406,6 +432,56 @@ jobs:
             echo "::error::TLS 1.1 accepted"; exit 1
           fi
 
+      - name: Two JVMs, private networks and the IAM internal listener
+        run: |
+          set -euo pipefail
+          echo "the IAM JVM publishes no port"
+          test -z "$(docker port smartcare-wildfly-iam)"
+          # One HTTP/1.0 request from inside the edge container (bash only, no curl needed).
+          status_from_edge() { # status_from_edge <host> <port> <path> [header line]
+            docker exec smartcare-wildfly bash -c '
+              exec 3<>"/dev/tcp/$0/$1" || exit 1
+              { printf "GET %s HTTP/1.0\r\nHost: %s\r\n" "$2" "$0"; [ -z "${3:-}" ] || printf "%s\r\n" "$3"; printf "\r\n"; } >&3
+              head -n1 <&3' "$@" | tr -d '\r' | cut -d' ' -f2
+          }
+          check() { # check <want|!want> <host> <port> <path> [header line]
+            local want="$1"; shift
+            local got; got=$(status_from_edge "$@" || true)
+            echo "$* -> ${got:-no response}"
+            if [ "${want#!}" != "$want" ]; then [ -n "$got" ] && [ "$got" != "${want#!}" ] && return 0
+            else [ "$got" = "$want" ] && return 0; fi
+            echo "::error::expected ${want} for $*"; return 1
+          }
+          check 200 wildfly-iam 8080 /iam/api/health/ready
+          check 404 wildfly-iam 8081 /iam/api/health/ready
+          check 404 wildfly-iam 8080 /iam/api/internal/sessions/introspect
+          check 404 wildfly-iam 8080 /iam/api/internal/sessions/introspect 'X-Forwarded-Port: 8081'
+          check 404 wildfly-iam 8080 /iam/api/internal/sessions/introspect 'X-Forwarded-Host: wildfly-iam:8081'
+          check 404 wildfly-iam 8081 /iam/api/internal/sessions/introspect 'X-Forwarded-For: 10.0.0.1'
+          # Positive control: the direct, unproxied call reaches the resource (refused there
+          # without a service token, but not hidden by the listener filters).
+          check '!404' wildfly-iam 8081 /iam/api/internal/sessions/introspect
+          echo "a forged Host port or X-Forwarded-Port through the public edge does not reach the internal API"
+          for hdr in 'X-Forwarded-Port: 8081' 'Host: localhost:8081'; do
+            code=$(curl -sS --insecure --noproxy '*' -o /dev/null -w '%{http_code}' -H "$hdr" https://localhost/iam/api/internal/sessions/introspect)
+            echo "edge, $hdr -> $code"; test "$code" = 404
+          done
+          echo "the rule worker reaches neither IAM nor MongoDB"
+          docker exec -i smartcare-detector python - <<'PY'
+          import socket, sys
+          reached = []
+          for host, port in [("wildfly-iam", 8080), ("wildfly-iam", 8081), ("smartcare-wildfly-iam", 8081),
+                             ("mongodb", 27017), ("smartcare-mongodb", 27017)]:
+              try:
+                  socket.create_connection((host, port), timeout=3).close()
+                  reached.append(f"{host}:{port}")
+              except OSError as error:
+                  print(f"{host}:{port} unreachable ({error.__class__.__name__})")
+          if reached:
+              print("reachable from the detector:", reached)
+              sys.exit(1)
+          PY
+
       - name: A broken release is rolled back as a pair
         run: |
           set -euo pipefail
@@ -427,5 +503,123 @@ jobs:
         run: |
           $COMPOSE ps || true
           $COMPOSE logs --no-color --tail=300 || true
-          ls -la "$SMARTCARE_DATA_DIR/deployments" || true
-          cat "$SMARTCARE_DATA_DIR"/deployments/*.failed 2>/dev/null || true
+          ls -la "$SMARTCARE_DATA_DIR"/deployments/* || true
+          cat "$SMARTCARE_DATA_DIR"/deployments/*/*.failed 2>/dev/null || true
+
+  upgrade-drill:
+    # TASK 03: the move of a running server from one JVM to two, and back, with the scripts the
+    # deployment teammate runs. CI only (decision D3); never run on a developer laptop.
+    name: Upgrade drill (one JVM with data -> two JVMs -> one JVM)
+    needs: [java, deploy-config]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # main before TASK 03: the one-JVM stack as it runs on the server today.
+      LEGACY_COMMIT: 2c84e14538265a3808d5cf7293771ae1b500925c
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the release bundle built by this run
+        uses: actions/download-artifact@v4
+        with:
+          name: smartcare-release-${{ github.sha }}
+          path: release
+
+      - name: Prepare a one-JVM host (no layout marker, as on the server today)
+        run: |
+          set -euo pipefail
+          data="$RUNNER_TEMP/srv"
+          mkdir -p "$data"/{deployments,releases,tls,acme/.well-known/acme-challenge,mosquitto}
+          chmod 0777 "$data/deployments" "$data/tls"
+          secret() { openssl rand -hex 24; }
+          {
+            echo "SMARTCARE_PUBLIC_HOST=localhost"
+            echo "SMARTCARE_DATA_DIR=$data"
+            echo "SMARTCARE_KEYSTORE_PASSWORD=$(secret)"
+            echo "SMARTCARE_SERVICE_TOKEN=$(secret)"
+            echo "SMARTCARE_HSTS=max-age=300"
+            echo "MONGO_ROOT_USERNAME=ci-root"
+            echo "MONGO_ROOT_PASSWORD=$(secret)"
+            echo "MONGO_APP_PASSWORD=$(secret)"
+            echo "MQTT_API_PASSWORD=$(secret)"
+            echo "MQTT_DETECTOR_PASSWORD=$(secret)"
+            echo "MQTT_ML_PASSWORD=$(secret)"
+          } > "$data/smartcare.env"
+          {
+            echo "SMARTCARE_DATA_DIR=$data"
+            echo "DEVICE_PASSWORD=$(secret)"
+            echo "DRILL_DIR=$RUNNER_TEMP/drill"
+            echo "LEGACY=docker compose --env-file legacy/deploy/versions.env --env-file $data/smartcare.env -f legacy/deploy/docker-compose.yml"
+          } >> "$GITHUB_ENV"
+          git fetch --no-tags --depth=1 origin "$LEGACY_COMMIT"
+          mkdir legacy
+          git archive FETCH_HEAD deploy | tar -x -C legacy
+
+      - name: Broker accounts (service accounts + one device)
+        run: sudo env SMARTCARE_DATA_DIR="$SMARTCARE_DATA_DIR" deploy/scripts/mqtt-passwords.sh "sc-drill-001:${DEVICE_PASSWORD}"
+
+      - name: Start the one-JVM stack from main before TASK 03
+        run: $LEGACY up -d --build wildfly mongodb mosquitto
+
+      - name: "D4: this release's WARs boot on the one-JVM stack"
+        run: |
+          set -euo pipefail
+          set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          SMARTCARE_VERIFY_TLS=false EXPECTED_SHA="$GITHUB_SHA" deploy/scripts/deploy-release.sh release | tee deploy-one-jvm.log
+          grep -q 'stack layout: one-jvm' deploy-one-jvm.log
+          test -e "$SMARTCARE_DATA_DIR/deployments/smartcare-api.war.deployed"
+          test -e "$SMARTCARE_DATA_DIR/deployments/smartcare-iam.war.deployed"
+
+      - name: Seed data and take the baseline snapshot
+        run: |
+          set -euo pipefail
+          docker build -f deploy/detector/Dockerfile \
+            --build-arg PYTHON_IMAGE="$(grep '^PYTHON_IMAGE=' deploy/versions.env | cut -d= -f2)" -t smartcare/workers:local .
+          DRILL_NETWORK=smartcare-backend bash deploy/tests/upgrade-drill.sh seed
+          bash deploy/tests/upgrade-drill.sh snapshot one-jvm
+
+      - name: Migrate to two JVMs with the server script
+        run: |
+          set -euo pipefail
+          sudo env SMARTCARE_DATA_DIR="$SMARTCARE_DATA_DIR" DEPLOY_USER="$USER" SMARTCARE_VERIFY_TLS=false \
+            deploy/scripts/migrate-to-two-jvms.sh --yes
+          test "$(cat "$SMARTCARE_DATA_DIR/stack-layout")" = two-jvm
+          docker ps --format '{{.Names}}' | sort | tee containers.txt
+          grep -qx smartcare-wildfly-iam containers.txt
+          test -e "$SMARTCARE_DATA_DIR/deployments/api/smartcare-api.war.deployed"
+          test -e "$SMARTCARE_DATA_DIR/deployments/iam/smartcare-iam.war.deployed"
+          # Copied, not moved: the one-JVM WARs stay for the rollback.
+          test -s "$SMARTCARE_DATA_DIR/deployments/smartcare-api.war"
+          test -s "$SMARTCARE_DATA_DIR/deployments/smartcare-iam.war"
+          docker image inspect smartcare/wildfly-native:pre-two-jvm > /dev/null
+
+      - name: Data intact after the upgrade
+        run: |
+          bash deploy/tests/upgrade-drill.sh snapshot two-jvm
+          bash deploy/tests/upgrade-drill.sh compare one-jvm two-jvm
+
+      - name: Roll back to one JVM with the server script
+        run: |
+          set -euo pipefail
+          sudo env SMARTCARE_DATA_DIR="$SMARTCARE_DATA_DIR" DEPLOY_USER="$USER" SMARTCARE_VERIFY_TLS=false \
+            deploy/scripts/rollback-to-one-jvm.sh --yes
+          test "$(cat "$SMARTCARE_DATA_DIR/stack-layout")" = one-jvm
+          if docker ps --format '{{.Names}}' | grep -qx smartcare-wildfly-iam; then
+            echo "::error::the IAM JVM is still running after the rollback"; exit 1
+          fi
+          docker inspect --format '{{.Config.Image}}' smartcare-wildfly | grep -qx smartcare/wildfly-native:pre-two-jvm
+
+      - name: Data intact after the rollback
+        run: |
+          bash deploy/tests/upgrade-drill.sh snapshot rolled-back
+          bash deploy/tests/upgrade-drill.sh compare one-jvm rolled-back
+
+      - name: Container logs
+        if: failure()
+        run: |
+          docker ps -a || true
+          for c in smartcare-wildfly smartcare-wildfly-iam smartcare-mongodb smartcare-mosquitto; do
+            echo "=== $c"; docker logs --tail=200 "$c" 2>&1 || true
+          done
+          ls -la "$SMARTCARE_DATA_DIR"/deployments "$SMARTCARE_DATA_DIR"/deployments/* || true
+          cat "$SMARTCARE_DATA_DIR"/deployments/*.failed "$SMARTCARE_DATA_DIR"/deployments/*/*.failed 2>/dev/null || true

@@ -1,12 +1,20 @@
 # SmartCare production stack for one Ubuntu host (target: Ubuntu 26.04 LTS on Lightsail).
-#   - WildFly is the only public service: 80 (ACME + redirect) and 443 (HTTPS, HSTS).
+#   - Two WildFly JVMs from one image (ADR-0017):
+#       wildfly      edge + API: the only public service, 80 (ACME + redirect) and 443 (HTTPS,
+#                    HSTS); serves the API WAR and both PWAs, and proxies /iam to wildfly-iam
+#       wildfly-iam  IAM: no published port, no TLS; reachable from wildfly only
 #   - No Caddy, no Nginx, no Node-RED. MQTT validation runs inside api-1.0.war.
-#   - MongoDB and Mosquitto stay on the private compose network.
+#   - Private networks: MongoDB, the IAM JVM and the ML API are on internal networks; the
+#     detector and the ML containers cannot reach IAM or MongoDB.
 #
 # Usage (from the repository root on the server):
 #   docker compose --env-file deploy/versions.env --env-file /srv/smartcare/smartcare.env \
 #     -f deploy/docker-compose.yml up -d --build
 # Release WARs are installed by deploy/scripts/deploy-release.sh, not baked into the image.
+# A server still running the one-JVM stack is moved with deploy/scripts/migrate-to-two-jvms.sh
+# (deploy/README.md); deploy/rollback/docker-compose.one-jvm.yml is the way back.
+#
+# Memory: limits per container below; totals and server sizes in deploy/README.md.
 name: smartcare
 
 x-restart: &restart
@@ -20,17 +28,20 @@ services:
       dockerfile: deploy/wildfly/Dockerfile
       args:
         WILDFLY_IMAGE: ${WILDFLY_IMAGE:?set in deploy/versions.env}
-    image: smartcare/wildfly-native:${WILDFLY_IMAGE_TAG:-42.0.1.Final-jdk25}
+    image: smartcare/wildfly:${WILDFLY_IMAGE_TAG:-42.0.1.Final-jdk25}
     container_name: smartcare-wildfly
     ports:
       - "80:8080"
       - "443:8443"
     environment:
+      SMARTCARE_ROLE: edge
       SMARTCARE_PUBLIC_HOST: ${SMARTCARE_PUBLIC_HOST:?}
       SMARTCARE_KEYSTORE_PASSWORD: ${SMARTCARE_KEYSTORE_PASSWORD:?}
       SMARTCARE_SERVICE_TOKEN: ${SMARTCARE_SERVICE_TOKEN:?}
       SMARTCARE_HSTS: ${SMARTCARE_HSTS:-max-age=300}
       SMARTCARE_SESSION_SECURE: "true"
+      SMARTCARE_IAM_HOST: wildfly-iam
+      SMARTCARE_IAM_URL: http://wildfly-iam:8081/iam/api/
       MONGODB_URI: mongodb://smartcare-app:${MONGO_APP_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
       MONGODB_DATABASE: smartcare
       MQTT_BROKER_URL: tcp://smartcare-mosquitto:1883
@@ -38,9 +49,13 @@ services:
       MQTT_USERNAME: smartcare-api
       MQTT_PASSWORD: ${MQTT_API_PASSWORD:?}
       MQTT_TOPIC: smartcare/v1/raw/#
-      JAVA_OPTS: -Xms256m -Xmx768m -Djava.net.preferIPv4Stack=true
+      MALLOC_ARENA_MAX: "2"
+      JAVA_OPTS: >-
+        -Xms256m -Xmx512m -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=96m
+        -XX:MaxDirectMemorySize=32m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError
+        -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true
     volumes:
-      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments:/opt/jboss/wildfly/standalone/deployments
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments/api:/opt/jboss/wildfly/standalone/deployments
       - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/tls:/opt/smartcare/tls
       - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/acme:/opt/smartcare/acme:ro
     depends_on:
@@ -48,14 +63,53 @@ services:
         condition: service_healthy
       mosquitto:
         condition: service_started
+      # Started, not healthy: on a new host the IAM WAR is only installed by deploy-release.sh
+      # after the stack is up. Until IAM answers, protected API routes return 503.
+      wildfly-iam:
+        condition: service_started
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /smartcare/api/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
       interval: 15s
       timeout: 5s
       retries: 8
       start_period: 90s
-    networks: [backend]
-    mem_limit: 1g
+    # edge: published ports; iam: the IAM JVM; data: MongoDB; mqtt: the broker.
+    networks: [edge, iam, data, mqtt]
+    mem_limit: 896m
+
+  wildfly-iam:
+    <<: *restart
+    # Same image as "wildfly", built by its build section; never pulled from a registry.
+    image: smartcare/wildfly:${WILDFLY_IMAGE_TAG:-42.0.1.Final-jdk25}
+    pull_policy: never
+    container_name: smartcare-wildfly-iam
+    environment:
+      SMARTCARE_ROLE: iam
+      SMARTCARE_SERVICE_TOKEN: ${SMARTCARE_SERVICE_TOKEN:?}
+      SMARTCARE_SESSION_SECURE: "true"
+      # TODO(TASK 03 Phase C): replaced by the internal-port check in IntrospectionResource.
+      SMARTCARE_INTROSPECTION_LOOPBACK_ONLY: "false"
+      MONGODB_URI: mongodb://smartcare-app:${MONGO_APP_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
+      MONGODB_DATABASE: smartcare
+      MALLOC_ARENA_MAX: "2"
+      JAVA_OPTS: >-
+        -Xms128m -Xmx320m -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=64m
+        -XX:MaxDirectMemorySize=16m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError
+        -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true
+    volumes:
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments/iam:/opt/jboss/wildfly/standalone/deployments
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /iam/api/health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 90s
+    # No published port and no route out: reachable from "wildfly" only.
+    networks: [iam, data]
+    mem_limit: 640m
 
   mongodb:
     <<: *restart
@@ -75,7 +129,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-    networks: [backend]
+    networks: [data]
     mem_limit: 768m
 
   mosquitto:
@@ -91,7 +145,7 @@ services:
       - ./mosquitto/acl:/mosquitto/config/acl:ro
       - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/mosquitto/passwd:/mosquitto/config/passwd:ro
       - mqtt-data:/mosquitto/data
-    networks: [backend]
+    networks: [mqtt]
     mem_limit: 128m
 
   detector:
@@ -110,11 +164,13 @@ services:
       MQTT_PASSWORD: ${MQTT_DETECTOR_PASSWORD:?}
       SMARTCARE_DETECTION_INPUT: smartcare/v1/persisted
     depends_on: [mosquitto]
-    networks: [backend]
+    # MQTT only: no path to IAM or MongoDB.
+    networks: [mqtt]
     mem_limit: 128m
 
   # Experimental ML shadow scoring: enable with --profile ml. Read-only on MQTT and
-  # without any path to clinical alerts (see deploy/mosquitto/acl).
+  # without any path to clinical alerts (see deploy/mosquitto/acl). Needs an 8 GB server
+  # with the two JVMs (deploy/README.md, memory budget).
   ml-api:
     <<: *restart
     profiles: ["ml"]
@@ -128,7 +184,7 @@ services:
     container_name: smartcare-ml-api
     working_dir: /app
     command: ["python", "-m", "uvicorn", "iot.mlops.api.main:app", "--host", "0.0.0.0", "--port", "8001"]
-    networks: [backend]
+    networks: [ml]
     mem_limit: 512m
 
   ml-consumer:
@@ -144,14 +200,27 @@ services:
       MQTT_PASSWORD: ${MQTT_ML_PASSWORD:?}
       SMARTCARE_ML_API_URL: http://smartcare-ml-api:8001/predict
     depends_on: [mosquitto, ml-api]
-    networks: [backend]
+    networks: [mqtt, ml]
     mem_limit: 256m
 
 volumes:
+  # Same keys and project name ("smartcare") as the one-JVM stack: the data volumes are shared
+  # by both definitions, so switching in either direction keeps every document.
   mongo-data:
   mongo-config:
   mqtt-data:
 
 networks:
-  backend:
-    name: smartcare-backend
+  edge:
+    name: smartcare-edge
+  iam:
+    name: smartcare-iam
+    internal: true
+  data:
+    name: smartcare-data
+    internal: true
+  mqtt:
+    name: smartcare-mqtt
+  ml:
+    name: smartcare-ml
+    internal: true
