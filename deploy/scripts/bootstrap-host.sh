@@ -28,6 +28,17 @@ install -d -m 0750 -o 1883 -g "$deploy_user" "$data/mosquitto"
 # Service-token files, one directory per JVM, mounted read-only (rotate-service-token.sh).
 install -d -m 0700 -o "$container_uid" -g "$container_uid" "$data/secrets" "$data/secrets/api" "$data/secrets/iam"
 [ -f "$data/smartcare.env" ] || install -m 0600 -o "$deploy_user" -g "$deploy_user" /dev/null "$data/smartcare.env"
+# One MongoDB account per JVM (ADR-0017): random passwords, written once, never printed.
+for name in MONGO_API_PASSWORD MONGO_IAM_PASSWORD; do
+  if [ -z "$(sed -n "s/^$name=//p" "$data/smartcare.env" | tail -n1)" ]; then
+    sed -i "/^$name=\$/d" "$data/smartcare.env"
+    printf '%s=%s\n' "$name" "$(openssl rand -hex 24)" >> "$data/smartcare.env"
+    echo "generated $name in $data/smartcare.env"
+  fi
+done
+# Service-token files for both JVMs (from SMARTCARE_SERVICE_TOKEN, or a new random token).
+SMARTCARE_DATA_DIR="$data" SMARTCARE_ENV_FILE="$data/smartcare.env" WILDFLY_UID="$container_uid" \
+  "$(cd "$(dirname "$0")" && pwd)/rotate-service-token.sh" --init
 # A new host starts with two JVMs. A host that already runs the one-JVM stack (WARs directly in
 # deployments/) keeps its layout until migrate-to-two-jvms.sh moves it.
 if [ ! -f "$data/stack-layout" ] && ! ls "$data"/deployments/smartcare-*.war >/dev/null 2>&1; then
@@ -44,7 +55,7 @@ ufw allow 80/tcp
 ufw allow 443/tcp
 ufw --force enable
 
-echo "Host ready. Next: fill $data/smartcare.env (see deploy/.env.example), run"
-echo "deploy/scripts/mqtt-passwords.sh and deploy/scripts/rotate-service-token.sh --init,"
+echo "Host ready. MongoDB passwords and service-token files are in place. Next: fill the rest of"
+echo "$data/smartcare.env (see deploy/.env.example), run deploy/scripts/mqtt-passwords.sh,"
 echo "start the stack, then deploy/scripts/issue-certificate.sh (deploy/README.md)."
 echo "Also restrict the Lightsail instance firewall to TCP 22, 80 and 443."

@@ -39,15 +39,24 @@ public final class AuditCollection {
     }
 
     public static void ensure(MongoDatabase database) {
+        try {
+            createOrUpdate(database);
+        } catch (MongoCommandException e) {
+            // MongoDB accepts "create" from an account that may only insert, so the refusal can
+            // come at any step (create, collMod or createIndexes): all mean "not this account's job".
+            if (e.getErrorCode() != MongoDefinitions.UNAUTHORIZED) {
+                throw e;
+            }
+            requireExists(database);
+        }
+    }
+
+    private static void createOrUpdate(MongoDatabase database) {
         Document validator = DEFINITION.get("validator", Document.class);
         try {
             database.createCollection(NAME, new CreateCollectionOptions().validationOptions(new ValidationOptions()
                     .validator(validator).validationAction(ValidationAction.ERROR).validationLevel(ValidationLevel.STRICT)));
         } catch (MongoCommandException e) {
-            if (e.getErrorCode() == MongoDefinitions.UNAUTHORIZED) {
-                requireExists(database);
-                return;
-            }
             if (e.getErrorCode() != MongoDefinitions.NAMESPACE_EXISTS) {
                 throw e;
             }
@@ -67,7 +76,7 @@ public final class AuditCollection {
             throw new IllegalStateException(NAME + " does not exist and this account may not create it;"
                     + " run deploy/scripts/mongo-accounts.sh");
         }
-        LOG.fine(NAME + " is managed by the deployment; this account only inserts into it.");
+        LOG.info(NAME + " is managed by the deployment (deploy/mongo); this account only inserts into it.");
     }
 
     static List<IndexModel> indexes() {
