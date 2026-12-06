@@ -20,8 +20,9 @@ systemctl enable --now docker
 usermod -aG docker "$deploy_user"
 
 install -d -m 0750 -o "$deploy_user" -g "$deploy_user" "$data" "$data/releases"
-# Two JVMs (ADR-0017): each one scans its own deployments directory.
-install -d -m 0770 -o "$container_uid" -g "$deploy_user" "$data/deployments" "$data/deployments/api" "$data/deployments/iam" "$data/tls"
+# Two JVMs (ADR-0017): each one scans its own deployments directory. They are siblings of the
+# one-JVM deployments/ (WildFly scans subdirectories), which a new host does not need.
+install -d -m 0770 -o "$container_uid" -g "$deploy_user" "$data/deployments-api" "$data/deployments-iam" "$data/tls"
 install -d -m 0755 -o "$deploy_user" -g "$deploy_user" "$data/acme" "$data/acme/.well-known" "$data/acme/.well-known/acme-challenge"
 install -d -m 0750 -o 1883 -g "$deploy_user" "$data/mosquitto"
 # Service-token files, one directory per JVM, mounted read-only (rotate-service-token.sh).

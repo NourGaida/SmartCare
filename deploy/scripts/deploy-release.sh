@@ -13,8 +13,9 @@
 #
 # Layout ($SMARTCARE_DATA_DIR/stack-layout, written by bootstrap-host.sh, migrate-to-two-jvms.sh
 # and rollback-to-one-jvm.sh; no file means one-jvm):
-#   two-jvm  deployments/api/smartcare-api.war and deployments/iam/smartcare-iam.war, one
-#            directory per JVM (ADR-0017)
+#   two-jvm  deployments-api/smartcare-api.war and deployments-iam/smartcare-iam.war, one
+#            directory per JVM (ADR-0017); siblings of deployments/, never inside it, because
+#            WildFly's scanner also reads subdirectories
 #   one-jvm  deployments/smartcare-api.war and deployments/smartcare-iam.war, both in one JVM
 # The WARs run in either layout, so CD can deploy a release before the server is migrated.
 #
@@ -59,8 +60,8 @@ layout=one-jvm
 [ -f "$data/stack-layout" ] && layout=$(tr -d '[:space:]' < "$data/stack-layout")
 case "$layout" in
   one-jvm) mkdir -p "$deployments" ;;
-  two-jvm) [ -d "$deployments/api" ] && [ -d "$deployments/iam" ] \
-             || die "layout two-jvm needs $deployments/api and $deployments/iam (see bootstrap-host.sh)" ;;
+  two-jvm) [ -d "$data/deployments-api" ] && [ -d "$data/deployments-iam" ] \
+             || die "layout two-jvm needs $data/deployments-api and $data/deployments-iam (see bootstrap-host.sh)" ;;
   *) die "unknown layout '$layout' in $data/stack-layout (expected one-jvm or two-jvm)" ;;
 esac
 mkdir -p "$releases"
@@ -82,7 +83,7 @@ fi
 
 # --- helpers -------------------------------------------------------------------------------
 dir_of() {        # dir_of <name>: the deployments directory the JVM running <name> scans
-  if [ "$layout" = two-jvm ]; then echo "$deployments/$1"; else echo "$deployments"; fi
+  if [ "$layout" = two-jvm ]; then echo "$data/deployments-$1"; else echo "$deployments"; fi
 }
 
 install_app() {   # install_app <name> <war>  (name: api|iam)

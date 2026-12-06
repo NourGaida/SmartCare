@@ -55,7 +55,9 @@ services:
         -XX:MaxDirectMemorySize=32m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError
         -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true
     volumes:
-      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments/api:/opt/jboss/wildfly/standalone/deployments
+      # Not under deployments/: WildFly scans subdirectories, so the one-JVM server (rollback)
+      # would find this JVM's WAR there too and refuse to boot ("Duplicate resource").
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments-api:/opt/jboss/wildfly/standalone/deployments
       - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/tls:/opt/smartcare/tls
       - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/acme:/opt/smartcare/acme:ro
     depends_on:
@@ -97,7 +99,7 @@ services:
         -XX:MaxDirectMemorySize=16m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError
         -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true
     volumes:
-      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments/iam:/opt/jboss/wildfly/standalone/deployments
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments-iam:/opt/jboss/wildfly/standalone/deployments
     depends_on:
       mongodb:
         condition: service_healthy

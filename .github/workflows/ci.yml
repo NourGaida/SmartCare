@@ -274,8 +274,8 @@ jobs:
         run: |
           set -euo pipefail
           data="$RUNNER_TEMP/srv"
-          mkdir -p "$data"/{deployments/api,deployments/iam,releases,tls,acme/.well-known/acme-challenge,mosquitto}
-          chmod 0777 "$data/deployments/api" "$data/deployments/iam" "$data/tls"
+          mkdir -p "$data"/{deployments-api,deployments-iam,releases,tls,acme/.well-known/acme-challenge,mosquitto}
+          chmod 0777 "$data/deployments-api" "$data/deployments-iam" "$data/tls"
           # A new host runs two JVMs (bootstrap-host.sh writes the same marker).
           echo two-jvm > "$data/stack-layout"
           secret() { openssl rand -hex 24; }
@@ -505,8 +505,8 @@ jobs:
         run: |
           $COMPOSE ps || true
           $COMPOSE logs --no-color --tail=300 || true
-          ls -la "$SMARTCARE_DATA_DIR"/deployments/* || true
-          cat "$SMARTCARE_DATA_DIR"/deployments/*/*.failed 2>/dev/null || true
+          ls -la "$SMARTCARE_DATA_DIR"/deployments-* || true
+          cat "$SMARTCARE_DATA_DIR"/deployments-*/*.failed 2>/dev/null || true
 
   upgrade-drill:
     # TASK 03: the move of a running server from one JVM to two, and back, with the scripts the
@@ -588,8 +588,8 @@ jobs:
           test "$(cat "$SMARTCARE_DATA_DIR/stack-layout")" = two-jvm
           docker ps --format '{{.Names}}' | sort | tee containers.txt
           grep -qx smartcare-wildfly-iam containers.txt
-          test -e "$SMARTCARE_DATA_DIR/deployments/api/smartcare-api.war.deployed"
-          test -e "$SMARTCARE_DATA_DIR/deployments/iam/smartcare-iam.war.deployed"
+          test -e "$SMARTCARE_DATA_DIR/deployments-api/smartcare-api.war.deployed"
+          test -e "$SMARTCARE_DATA_DIR/deployments-iam/smartcare-iam.war.deployed"
           # Copied, not moved: the one-JVM WARs stay for the rollback.
           test -s "$SMARTCARE_DATA_DIR/deployments/smartcare-api.war"
           test -s "$SMARTCARE_DATA_DIR/deployments/smartcare-iam.war"
@@ -616,6 +616,15 @@ jobs:
           bash deploy/tests/upgrade-drill.sh snapshot rolled-back
           bash deploy/tests/upgrade-drill.sh compare one-jvm rolled-back
 
+      - name: Upgrade again after the rollback (both scripts can be repeated)
+        run: |
+          set -euo pipefail
+          sudo env SMARTCARE_DATA_DIR="$SMARTCARE_DATA_DIR" DEPLOY_USER="$USER" SMARTCARE_VERIFY_TLS=false \
+            deploy/scripts/migrate-to-two-jvms.sh --yes
+          test "$(cat "$SMARTCARE_DATA_DIR/stack-layout")" = two-jvm
+          bash deploy/tests/upgrade-drill.sh snapshot two-jvm-again
+          bash deploy/tests/upgrade-drill.sh compare one-jvm two-jvm-again
+
       - name: Container logs
         if: failure()
         run: |
@@ -623,5 +632,5 @@ jobs:
           for c in smartcare-wildfly smartcare-wildfly-iam smartcare-mongodb smartcare-mosquitto; do
             echo "=== $c"; docker logs --tail=200 "$c" 2>&1 || true
           done
-          ls -la "$SMARTCARE_DATA_DIR"/deployments "$SMARTCARE_DATA_DIR"/deployments/* || true
-          cat "$SMARTCARE_DATA_DIR"/deployments/*.failed "$SMARTCARE_DATA_DIR"/deployments/*/*.failed 2>/dev/null || true
+          ls -la "$SMARTCARE_DATA_DIR"/deployments "$SMARTCARE_DATA_DIR"/deployments-* || true
+          cat "$SMARTCARE_DATA_DIR"/deployments/*.failed "$SMARTCARE_DATA_DIR"/deployments-*/*.failed 2>/dev/null || true

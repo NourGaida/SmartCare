@@ -10,11 +10,11 @@
 #
 # What it does, in order (each step can be repeated):
 #   1. keeps the running one-JVM image as smartcare/wildfly-native:pre-two-jvm (the way back);
-#   2. creates deployments/api and deployments/iam (the WARs are copied, never moved: the
-#      one-JVM directory stays as it is for the rollback);
+#   2. creates deployments-api and deployments-iam next to deployments/ (the WARs are copied,
+#      never moved: the one-JVM directory stays as it is for the rollback);
 #   3. builds the two-JVM image and switches the containers (same project, same volumes);
-#   4. installs the current release into the two directories with deploy-release.sh, which
-#      checks it through the public listener.
+#   4. waits for both JVMs to boot, then installs the current release into the two
+#      directories with deploy-release.sh, which checks it through the public listener.
 # It changes no MongoDB document. On any failure it runs rollback-to-one-jvm.sh.
 set -Eeuo pipefail
 
@@ -29,6 +29,19 @@ kept_image="smartcare/wildfly-native:pre-two-jvm"
 
 log() { printf '%s migrate-to-two-jvms: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 die() { log "ERROR: $*"; exit 1; }
+
+wait_for_boot() { # wait_for_boot <container>...: until WildFly has finished starting
+  local c logs waited
+  for c in "$@"; do
+    waited=0
+    until logs=$(docker logs "$c" 2>&1) && grep -qE 'WFLYSRV002[56]' <<<"$logs"; do
+      if grep -q 'WFLYSRV0056' <<<"$logs"; then log "$c failed to boot"; return 1; fi
+      if [ "$waited" -ge 240 ]; then log "$c did not finish booting within 240 s"; return 1; fi
+      sleep 3; waited=$((waited + 3))
+    done
+    log "$c has booted"
+  done
+}
 
 [ "${1:-}" = "--yes" ] || die "read deploy/README.md (Upgrade from one JVM), take the backup, then run with --yes"
 [ "$(id -u)" = 0 ] || die "run as root (sudo)"
@@ -51,6 +64,10 @@ docker image inspect "$legacy_image" >/dev/null 2>&1 || docker image inspect "$k
   || die "the one-JVM image ($legacy_image) is missing: there would be no way back"
 ls "$data"/deployments/smartcare-api.war "$data"/deployments/smartcare-iam.war >/dev/null \
   || die "the one-JVM WARs are not in $data/deployments"
+# The one-JVM scanner also reads subdirectories: nothing may be nested in deployments/.
+if [ -n "$(find "$data/deployments" -mindepth 1 -type d -print -quit)" ]; then
+  die "$data/deployments contains directories; the one-JVM server would deploy what is inside them"
+fi
 "${compose[@]}" config --quiet || die "the two-JVM Compose file does not validate with $env_file"
 
 rollback() {
@@ -67,8 +84,8 @@ fi
 log "1/4 one-JVM image kept as $kept_image ($(docker image inspect --format '{{.Id}}' "$kept_image"))"
 
 # --- 2. one deployments directory per JVM ------------------------------------------------------
-install -d -m 0770 -o "$container_uid" -g "$deploy_user" "$data/deployments/api" "$data/deployments/iam"
-log "2/4 created $data/deployments/api and $data/deployments/iam"
+install -d -m 0770 -o "$container_uid" -g "$deploy_user" "$data/deployments-api" "$data/deployments-iam"
+log "2/4 created $data/deployments-api and $data/deployments-iam"
 
 # --- 3. switch the containers ------------------------------------------------------------------
 trap rollback ERR
@@ -77,6 +94,7 @@ log "3/4 building the two-JVM image and switching the containers (short outage)"
 echo two-jvm > "$data/stack-layout"
 chown "$deploy_user:$deploy_user" "$data/stack-layout"
 "${compose[@]}" "${profiles[@]}" up -d --remove-orphans
+wait_for_boot smartcare-wildfly-iam smartcare-wildfly
 
 # --- 4. install and check the current release in the new layout -------------------------------
 log "4/4 installing release $(basename "$(readlink -f "$current")") into the two JVMs"
