@@ -14,6 +14,7 @@ import com.smartcare.api.persistence.CareRepository;
 import com.smartcare.api.persistence.Measurement;
 import com.smartcare.api.persistence.MeasurementRepository;
 import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.core.persistence.UserDirectory;
 import com.smartcare.api.persistence.SchemaInitializer;
 import com.smartcare.api.persistence.SimulationRunRepository;
 import jakarta.json.Json;
@@ -70,6 +71,7 @@ class ConnectedCareResourceTest {
         };
         var schema = new SchemaInitializer(provider);
         schema.ensureReady();
+        UserDirectory.ensure(database); // IAM's view in production; the API reads names from it
         var alerts = new AlertRepository(database);
         measurements = new MeasurementRepository(provider, schema, null, null);
         detector = new DetectionEventHandler(measurements, alerts);

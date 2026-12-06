@@ -84,6 +84,16 @@ jobs:
           if grep -q 'WEB-INF/lib/iam-' api.list; then echo "::error::api-1.0.war embeds the IAM module"; exit 1; fi
           # Core must stay passive: no startup observers.
           if unzip -l "$core" | grep -q 'ingestion\|SchemaInitializer'; then echo "::error::core contains runtime startup code"; exit 1; fi
+          # The IAM-API contract tests (core test JAR) ran against each WAR's own classpath (ADR-0016).
+          for module in core api iam; do
+            report=middleware/$module/target/surefire-reports/TEST-com.smartcare.core.contract.IntrospectionContractTest.xml
+            test -s "$report" || { echo "::error::the contract tests did not run in $module"; exit 1; }
+            grep -q 'failures="0"' "$report" && grep -q 'errors="0"' "$report"
+          done
+          # The MongoDB definitions the deployment applies are the ones packaged in core.
+          for f in audit-events.json user-directory.json; do
+            unzip -p "$core" "com/smartcare/core/mongo/$f" | cmp - "deploy/mongo/$f"
+          done
 
       - name: Assemble the release bundle (built once, deployed as-is by CD)
         run: |
@@ -96,22 +106,36 @@ jobs:
           tar -tzf release/deploy-stack.tar.gz > stack.list
           for f in deploy/docker-compose.yml deploy/versions.env deploy/wildfly/Dockerfile deploy/wildfly/edge.cli \
                    deploy/wildfly/iam.cli deploy/scripts/deploy-release.sh deploy/scripts/migrate-to-two-jvms.sh \
-                   deploy/scripts/rollback-to-one-jvm.sh deploy/rollback/docker-compose.one-jvm.yml; do
+                   deploy/scripts/rollback-to-one-jvm.sh deploy/rollback/docker-compose.one-jvm.yml \
+                   deploy/scripts/rotate-service-token.sh deploy/scripts/mongo-accounts.sh \
+                   deploy/mongo/02-smartcare-accounts.js deploy/mongo/smartcare-roles.json \
+                   deploy/mongo/audit-events.json deploy/mongo/user-directory.json; do
             grep -qx "$f" stack.list || { echo "::error::$f missing from deploy-stack.tar.gz"; exit 1; }
           done
           wildfly_image=$(grep '^WILDFLY_IMAGE=' deploy/versions.env | cut -d= -f2)
+          # The contract version comes from the code both WARs embed (SecurityContract), never by hand.
+          contract=$(sed -n 's/.*int CONTRACT_VERSION = \([0-9][0-9]*\);.*/\1/p' \
+            middleware/core/src/main/java/com/smartcare/core/security/SecurityContract.java)
+          test -n "$contract"
+          version=$(sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' middleware/pom.xml | head -n1)
+          sha() { sha256sum "release/$1" | cut -d' ' -f1; }
           cat > release/release.json <<JSON
           {
             "commit": "${GITHUB_SHA}",
             "ref": "${GITHUB_REF}",
             "ciRunId": "${GITHUB_RUN_ID}",
             "builtAt": "$(date -u +%FT%TZ)",
-            "contractVersion": 1,
+            "contractVersion": ${contract},
             "layouts": ["two-jvm", "one-jvm"],
             "wildflyImage": "${wildfly_image}",
+            "wars": {
+              "api": { "file": "api-1.0.war", "version": "${version}", "sha256": "$(sha api-1.0.war)" },
+              "iam": { "file": "iam-1.0.war", "version": "${version}", "sha256": "$(sha iam-1.0.war)" }
+            },
             "artifacts": ["core-1.0.jar", "api-1.0.war", "iam-1.0.war", "deploy-stack.tar.gz"]
           }
           JSON
+          python3 -m json.tool release/release.json
           (cd release && sha256sum core-1.0.jar api-1.0.war iam-1.0.war deploy-stack.tar.gz release.json > SHA256SUMS && cat SHA256SUMS)
 
       - name: Upload release bundle
@@ -235,10 +259,28 @@ jobs:
 
       - name: Validate the production Compose file
         run: |
-          printf '%s\n' SMARTCARE_PUBLIC_HOST=ci.invalid SMARTCARE_KEYSTORE_PASSWORD=x SMARTCARE_SERVICE_TOKEN=x \
-            MONGO_ROOT_USERNAME=x MONGO_ROOT_PASSWORD=x MONGO_APP_PASSWORD=x \
+          printf '%s\n' SMARTCARE_PUBLIC_HOST=ci.invalid SMARTCARE_KEYSTORE_PASSWORD=x \
+            MONGO_ROOT_USERNAME=x MONGO_ROOT_PASSWORD=x MONGO_API_PASSWORD=x MONGO_IAM_PASSWORD=x \
             MQTT_API_PASSWORD=x MQTT_DETECTOR_PASSWORD=x MQTT_ML_PASSWORD=x > ci.env
-          docker compose --env-file deploy/versions.env --env-file ci.env -f deploy/docker-compose.yml --profile ml config --quiet
+          docker compose --env-file deploy/versions.env --env-file ci.env -f deploy/docker-compose.yml --profile ml config --format json > stack.json
+          # No WildFly JVM receives the MongoDB root account or the other JVM's account (ADR-0017).
+          python3 - <<'PY'
+          import json, sys
+          services = json.load(open("stack.json"))["services"]
+          problems = []
+          for name, account in (("wildfly", "smartcare-api"), ("wildfly-iam", "smartcare-iam")):
+              env = services[name].get("environment", {})
+              if any(key.startswith(("MONGO_ROOT", "MONGO_INITDB")) for key in env):
+                  problems.append(f"{name} receives the MongoDB root account")
+              if not env.get("MONGODB_URI", "").startswith(f"mongodb://{account}:"):
+                  problems.append(f"{name} does not use {account}")
+              if "SMARTCARE_SERVICE_TOKEN" in env or "SMARTCARE_SERVICE_TOKEN_FILE" not in env:
+                  problems.append(f"{name} must read the service token from a file")
+          if services["wildfly"]["environment"].get("SMARTCARE_INTROSPECTION_CACHE_TTL_SECONDS") != "0":
+              problems.append("the introspection cache must default to 0 (off)")
+          print("\n".join(problems) or "stack definition: per-JVM accounts, token files, cache off")
+          sys.exit(1 if problems else 0)
+          PY
 
       - name: Build the WildFly image once, with the edge and IAM configurations applied to the real server
         run: |
@@ -260,7 +302,7 @@ jobs:
     name: Release bundle on the native stack (HTTPS, IAM, MQTT, rollback)
     needs: [java, deploy-config]
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
 
@@ -288,7 +330,9 @@ jobs:
             echo "SMARTCARE_HSTS=max-age=300"
             echo "MONGO_ROOT_USERNAME=ci-root"
             echo "MONGO_ROOT_PASSWORD=$(secret)"
-            echo "MONGO_APP_PASSWORD=$(secret)"
+            # A new two-JVM host: one account per JVM, no smartcare-app (MONGO_APP_PASSWORD unset).
+            echo "MONGO_API_PASSWORD=$(secret)"
+            echo "MONGO_IAM_PASSWORD=$(secret)"
             echo "MQTT_API_PASSWORD=$(secret)"
             echo "MQTT_DETECTOR_PASSWORD=$(secret)"
             echo "MQTT_ML_PASSWORD=$(secret)"
@@ -300,6 +344,14 @@ jobs:
       - name: Broker accounts (service accounts + one device)
         # The runner's sudo ignores -E, so pass the one variable the script needs explicitly.
         run: sudo env SMARTCARE_DATA_DIR="$SMARTCARE_DATA_DIR" deploy/scripts/mqtt-passwords.sh "sc-ci-001:${DEVICE_PASSWORD}"
+
+      - name: Service-token files (rotate-service-token.sh --init, as on a new host)
+        run: |
+          set -euo pipefail
+          sudo env SMARTCARE_DATA_DIR="$SMARTCARE_DATA_DIR" deploy/scripts/rotate-service-token.sh --init
+          sudo ls -ln "$SMARTCARE_DATA_DIR/secrets/api" "$SMARTCARE_DATA_DIR/secrets/iam"
+          # 0400, owned by the WildFly container user (uid 1000); the runner itself cannot read them.
+          if [ -r "$SMARTCARE_DATA_DIR/secrets/api/service-token" ]; then echo "::error::token file readable by the runner"; exit 1; fi
 
       - name: Start both WildFly JVMs, MongoDB, Mosquitto and the rule worker (no Caddy, no Node-RED)
         run: $COMPOSE up -d --build wildfly wildfly-iam mongodb mosquitto detector
@@ -325,9 +377,12 @@ jobs:
           c -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
             -d '{"name":"CI Patient","email":"ci-patient@example.test","password":"ci-password-123"}' \
             "$base/iam/api/auth/signup" | grep -qx 201
-          c -f -H 'Content-Type: application/json' \
+          c -f -D login-headers.txt -H 'Content-Type: application/json' \
             -d '{"email":"ci-patient@example.test","password":"ci-password-123"}' "$base/iam/api/auth/login" > login.json
           grep -q 'SMARTCARE_SESSION' "$jar"
+          echo "the session cookie crosses the IAM proxy as Secure, HttpOnly and SameSite"
+          tr -d '\r' < login-headers.txt | grep -i '^set-cookie: SMARTCARE_SESSION=' | sed 's/=[^;]*;/=<redacted>;/' | tee cookie.txt
+          grep -qi '; *secure' cookie.txt && grep -qi '; *httponly' cookie.txt && grep -qi '; *samesite=' cookie.txt
           session=$(c -f "$base/iam/api/session")
           user=$(echo "$session" | json '["userId"]'); csrf=$(echo "$session" | json '["csrfToken"]')
           test "$(echo "$session" | json '["role"]')" = PATIENT
@@ -424,8 +479,10 @@ jobs:
           done
           h https://localhost/ > root.txt
           grep -qi '^location: /smartcare/frontends/frontoffice/' root.txt
-          h -X POST https://localhost/iam/api/internal/sessions/introspect > introspect.txt
-          grep -qE '^HTTP/[0-9.]+ 404' introspect.txt
+          for path in /iam/api/internal/sessions/introspect /iam/api/internal/v1/sessions/introspect; do
+            h -X POST "https://localhost$path" > introspect.txt
+            grep -qE '^HTTP/[0-9.]+ 404' introspect.txt || { echo "::error::$path is reachable from outside"; exit 1; }
+          done
           echo | openssl s_client -connect localhost:443 -tls1_3 > tls13.txt 2>/dev/null
           grep -q 'TLSv1.3' tls13.txt
           # Accepted means: openssl completes the handshake AND reports a cipher (as before).
@@ -460,14 +517,23 @@ jobs:
           check 404 wildfly-iam 8080 /iam/api/internal/sessions/introspect 'X-Forwarded-Port: 8081'
           check 404 wildfly-iam 8080 /iam/api/internal/sessions/introspect 'X-Forwarded-Host: wildfly-iam:8081'
           check 404 wildfly-iam 8081 /iam/api/internal/sessions/introspect 'X-Forwarded-For: 10.0.0.1'
+          check 404 wildfly-iam 8080 /iam/api/internal/v1/sessions/introspect
+          check 404 wildfly-iam 8080 /iam/api/internal/v1/sessions/introspect 'X-Forwarded-Port: 8081'
+          check 404 wildfly-iam 8081 /iam/api/internal/v1/sessions/introspect 'Forwarded: for=10.0.0.1'
           # Positive control: the direct, unproxied call reaches the resource (refused there
           # without a service token, but not hidden by the listener filters).
           check '!404' wildfly-iam 8081 /iam/api/internal/sessions/introspect
+          check '!404' wildfly-iam 8081 /iam/api/internal/v1/sessions/introspect
           echo "a forged Host port or X-Forwarded-Port through the public edge does not reach the internal API"
-          for hdr in 'X-Forwarded-Port: 8081' 'Host: localhost:8081'; do
-            code=$(curl -sS --insecure --noproxy '*' -o /dev/null -w '%{http_code}' -H "$hdr" https://localhost/iam/api/internal/sessions/introspect)
-            echo "edge, $hdr -> $code"; test "$code" = 404
+          for path in /iam/api/internal/sessions/introspect /iam/api/internal/v1/sessions/introspect; do
+            for hdr in 'X-Forwarded-Port: 8081' 'Host: localhost:8081'; do
+              code=$(curl -sS --insecure --noproxy '*' -o /dev/null -w '%{http_code}' -X POST -H "$hdr" "https://localhost$path")
+              echo "edge, $path, $hdr -> $code"; test "$code" = 404
+            done
           done
+          echo "both JVMs run as the unprivileged WildFly user that owns the token files"
+          test "$(docker exec smartcare-wildfly id -u)" = 1000
+          test "$(docker exec smartcare-wildfly-iam id -u)" = 1000
           echo "the rule worker reaches neither IAM nor MongoDB"
           docker exec -i smartcare-detector python - <<'PY'
           import socket, sys
@@ -484,6 +550,229 @@ jobs:
               sys.exit(1)
           PY
 
+      - name: "MongoDB: one least-privilege account per JVM (D5, D6)"
+        run: |
+          set -euo pipefail
+          set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          echo "each JVM connects with its own account and holds no other MongoDB secret"
+          docker exec smartcare-wildfly sh -c 'case "$MONGODB_URI" in mongodb://smartcare-api:*) ;; *) exit 1 ;; esac'
+          docker exec smartcare-wildfly-iam sh -c 'case "$MONGODB_URI" in mongodb://smartcare-iam:*) ;; *) exit 1 ;; esac'
+          for c in smartcare-wildfly smartcare-wildfly-iam; do
+            if docker exec "$c" sh -c 'env | cut -d= -f1 | grep -qE "^MONGO_(ROOT|INITDB|APP|API|IAM)"'; then
+              echo "::error::$c holds a MongoDB secret it does not need"; exit 1
+            fi
+          done
+          bash deploy/tests/mongo-privileges.sh | tee mongo-privileges.txt
+          { echo '```'; grep 'MONGO-PRIVILEGE' mongo-privileges.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "C1: one JVM down never opens the other (IAM down: 503, MQTT still stored; API down: sessions kept)"
+        run: |
+          set -euo pipefail
+          set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          base=https://localhost
+          jar=$(mktemp)
+          c() { curl -sS --insecure --noproxy '*' --max-time 15 --cookie "$jar" --cookie-jar "$jar" "$@"; }
+          code() { c -o /dev/null -w '%{http_code}' "$@" || true; }
+          wait_for() { # wait_for <status> <url>
+            for _ in $(seq 1 120); do
+              [ "$(curl -sS --insecure --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "$2" || true)" = "$1" ] && return 0
+              sleep 2
+            done
+            echo "::error::$2 did not return $1"; return 1
+          }
+          stored() {
+            docker exec smartcare-mongodb mongosh --quiet -u "$MONGO_ROOT_USERNAME" -p "$MONGO_ROOT_PASSWORD" \
+              --authenticationDatabase admin smartcare --eval 'print(db.measurements.countDocuments({deviceId: "sc-ci-001"}))'
+          }
+          c -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{"name":"C1 Patient","email":"c1-patient@example.test","password":"c1-password-123"}' \
+            "$base/iam/api/auth/signup" | grep -qx 201
+          c -f -o /dev/null -H 'Content-Type: application/json' \
+            -d '{"email":"c1-patient@example.test","password":"c1-password-123"}' "$base/iam/api/auth/login"
+          test "$(code "$base/smartcare/api/me/alerts")" = 200
+
+          echo "--- the IAM JVM stops"
+          docker stop smartcare-wildfly-iam
+          test "$(code "$base/smartcare/api/me/alerts")" = 503   # fail-closed, never a default allow
+          test "$(code "$base/smartcare/api/health")" = 200      # the edge and API JVM keep running
+          before=$(stored)
+          $COMPOSE run --rm --no-deps -w /app/iot/simulator detector \
+            python simulator.py --host smartcare-mosquitto --scenario normal \
+            --device-id sc-ci-001 --username sc-ci-001 --password "$DEVICE_PASSWORD"
+          after=$before
+          for _ in $(seq 1 30); do after=$(stored); [ "$after" -gt "$before" ] && break; sleep 2; done
+          echo "measurements stored while IAM was down: $before -> $after"; [ "$after" -gt "$before" ]
+          docker start smartcare-wildfly-iam
+          wait_for 200 "$base/iam/api/health/ready"
+          test "$(code "$base/smartcare/api/me/alerts")" = 200   # the same session once IAM is back
+
+          echo "--- the API JVM (edge) stops: IAM keeps the session"
+          session=$(awk '$6 == "SMARTCARE_SESSION" {print $7}' "$jar")
+          test -n "$session"
+          docker stop smartcare-wildfly
+          SESSION="$session" docker exec -e SESSION smartcare-wildfly-iam bash -c '
+            exec 3<>/dev/tcp/127.0.0.1/8080
+            printf "GET /iam/api/session HTTP/1.0\r\nCookie: SMARTCARE_SESSION=%s\r\n\r\n" "$SESSION" >&3
+            head -n1 <&3' | tr -d '\r' | tee iam-direct.txt
+          grep -qE '^HTTP/[0-9.]+ 200' iam-direct.txt
+          docker start smartcare-wildfly
+          wait_for 200 "$base/smartcare/api/health/database"
+          test "$(code "$base/smartcare/api/me/alerts")" = 200   # the same cookie, after the API JVM restarted
+
+      - name: "D2: rotate the service token with no restart and no failed request"
+        run: |
+          set -euo pipefail
+          base=https://localhost
+          d="$SMARTCARE_DATA_DIR"
+          jar=$(mktemp)
+          c() { curl -sS --insecure --noproxy '*' --max-time 15 --cookie "$jar" --cookie-jar "$jar" "$@"; }
+          c -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{"name":"Rotation Patient","email":"rotation@example.test","password":"rotation-password-123"}' \
+            "$base/iam/api/auth/signup" | grep -qx 201
+          c -f -o /dev/null -H 'Content-Type: application/json' \
+            -d '{"email":"rotation@example.test","password":"rotation-password-123"}' "$base/iam/api/auth/login"
+          started_edge=$(docker inspect -f '{{.State.StartedAt}}' smartcare-wildfly)
+          started_iam=$(docker inspect -f '{{.State.StartedAt}}' smartcare-wildfly-iam)
+          digest() { sudo sha256sum "$1" | cut -d' ' -f1; }
+          old=$(digest "$d/secrets/iam/service-token")
+
+          rm -f codes.txt stop-loop
+          ( while [ ! -e stop-loop ]; do
+              curl -sS --insecure --noproxy '*' --max-time 15 --cookie "$jar" -o /dev/null -w '%{http_code}\n' \
+                "$base/smartcare/api/me/alerts" >> codes.txt || echo 000 >> codes.txt
+              sleep 0.2
+            done ) &
+          loop=$!
+          sudo env SMARTCARE_DATA_DIR="$d" deploy/scripts/rotate-service-token.sh --rotate | tee rotation.log
+          touch stop-loop; wait "$loop"
+          total=$(wc -l < codes.txt); failed=$(grep -cvx 200 codes.txt || true)
+          echo "requests during the rotation: $total, not 200: $failed"; sort codes.txt | uniq -c
+          [ "$total" -gt 50 ] && [ "$failed" -eq 0 ]
+          echo "rotation | $total authenticated requests during the rotation | $failed failed" >> "$GITHUB_STEP_SUMMARY"
+
+          echo "new token everywhere, previous slot empty, no JVM restarted"
+          new=$(digest "$d/secrets/iam/service-token")
+          [ "$new" != "$old" ] && [ "$(digest "$d/secrets/api/service-token")" = "$new" ]
+          [ -z "$(sudo tr -d '[:space:]' < "$d/secrets/iam/service-token-previous")" ]
+          [ "$(sed -n 's/^SMARTCARE_SERVICE_TOKEN=//p' "$d/smartcare.env" | tail -n1 | tr -d '[:space:]' | sha256sum | cut -d' ' -f1)" \
+            = "$(sudo tr -d '[:space:]' < "$d/secrets/api/service-token" | sha256sum | cut -d' ' -f1)" ]
+          test "$(docker inspect -f '{{.State.StartedAt}}' smartcare-wildfly)" = "$started_edge"
+          test "$(docker inspect -f '{{.State.StartedAt}}' smartcare-wildfly-iam)" = "$started_iam"
+
+          echo "a broken token file keeps the last valid token and logs an error"
+          sudo cp -p "$d/secrets/api/service-token" "$d/secrets/api/.service-token.good"
+          sudo sh -c 'printf "too-short\n" > "$1.tmp" && chown 1000:1000 "$1.tmp" && chmod 0400 "$1.tmp" && mv -f "$1.tmp" "$1"' \
+            _ "$d/secrets/api/service-token"
+          sleep 7
+          test "$(c -o /dev/null -w '%{http_code}' "$base/smartcare/api/me/alerts")" = 200
+          docker logs smartcare-wildfly > edge.log 2>&1
+          grep -q 'shorter than 32 characters; keeping the last valid token' edge.log
+          sudo mv -f "$d/secrets/api/.service-token.good" "$d/secrets/api/service-token"
+          sleep 7
+          test "$(c -o /dev/null -w '%{http_code}' "$base/smartcare/api/me/alerts")" = 200
+          docker logs smartcare-wildfly > edge.log 2>&1
+          grep -q 'is valid again' edge.log
+          if grep -qF "$(sudo tr -d '[:space:]' < "$d/secrets/api/service-token")" edge.log; then
+            echo "::error::the token value appears in the log"; exit 1
+          fi
+
+      - name: "D10: introspection cache off by default; on only as an opt-in (latency, bounded revocation)"
+        run: |
+          set -euo pipefail
+          shopt -s inherit_errexit   # a failed check inside $(revocation ...) fails the step
+          base=https://localhost
+          wait_api() {
+            for _ in $(seq 1 120); do
+              [ "$(curl -sS --insecure --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "$base/smartcare/api/health/database" || true)" = 200 ] && return 0
+              sleep 2
+            done
+            echo "::error::the API JVM did not come back"; return 1
+          }
+          revocation() { # revocation <label>: prints how long a logged-out session is still accepted
+            local jar csrf start code waited
+            jar=$(mktemp)
+            curl -sS --insecure --noproxy '*' -o /dev/null -H 'Content-Type: application/json' \
+              -d "{\"name\":\"Cache $1\",\"email\":\"cache-$1@example.test\",\"password\":\"cache-password-123\"}" "$base/iam/api/auth/signup"
+            curl -fsS --insecure --noproxy '*' -o /dev/null --cookie-jar "$jar" -H 'Content-Type: application/json' \
+              -d "{\"email\":\"cache-$1@example.test\",\"password\":\"cache-password-123\"}" "$base/iam/api/auth/login"
+            csrf=$(curl -fsS --insecure --noproxy '*' --cookie "$jar" "$base/iam/api/session" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrfToken"])')
+            test "$(curl -sS --insecure --noproxy '*' --cookie "$jar" -o /dev/null -w '%{http_code}' "$base/smartcare/api/me/alerts")" = 200
+            # Logout without updating the jar: the same cookie is replayed afterwards.
+            test "$(curl -sS --insecure --noproxy '*' --cookie "$jar" -o /dev/null -w '%{http_code}' -X POST -H "X-CSRF-Token: $csrf" "$base/iam/api/auth/logout")" = 204
+            start=$(date +%s); waited=0
+            while :; do
+              code=$(curl -sS --insecure --noproxy '*' --cookie "$jar" -o /dev/null -w '%{http_code}' "$base/smartcare/api/me/alerts")
+              [ "$code" = 401 ] && break
+              [ "$code" = 200 ] || { echo "::error::unexpected $code after logout" >&2; return 1; }
+              waited=$(( $(date +%s) - start ))
+              [ "$waited" -le 20 ] || { echo "::error::a logged-out session was still accepted after ${waited}s" >&2; return 1; }
+              sleep 0.5
+            done
+            echo "$(( $(date +%s) - start ))"
+          }
+
+          echo "--- default: cache off"
+          delay=$(revocation off)
+          docker logs smartcare-wildfly > edge-off.log 2>&1
+          grep -q 'Introspection cache disabled (TTL 0 s)' edge-off.log
+          echo "revocation | cache off | logged-out session refused after ${delay} s" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$delay" -le 1 ]   # the first request after logout (whole seconds)
+
+          echo "--- opt-in: cache on, TTL 15 s (a documented deviation, ADR-0017)"
+          SMARTCARE_INTROSPECTION_CACHE_TTL_SECONDS=15 $COMPOSE up -d --no-deps wildfly
+          wait_api
+          bash deploy/tests/measure-stack.sh latency cache-on-15s 100
+          delay=$(revocation on)
+          docker logs smartcare-wildfly > edge-on.log 2>&1
+          grep -q 'Introspection cache ENABLED, TTL 15 s' edge-on.log
+          echo "revocation | cache on, TTL 15 s | logged-out session refused after ${delay} s" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Served from the cache after logout (that is the deviation), but never past the TTL.
+          [ "$delay" -ge 5 ] && [ "$delay" -le 16 ]
+
+          echo "--- back to the default"
+          $COMPOSE up -d --no-deps wildfly
+          wait_api
+          bash deploy/tests/measure-stack.sh latency cache-off 100
+          delay=$(revocation off-again)
+          [ "$delay" -le 1 ]
+          docker logs smartcare-wildfly > edge-off.log 2>&1
+          grep -q 'Introspection cache disabled (TTL 0 s)' edge-off.log
+
+      - name: "D7: one WAR with --only, and a pair when the contract version differs"
+        run: |
+          set -euo pipefail
+          set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          export SMARTCARE_VERIFY_TLS=false
+          d="$SMARTCARE_DATA_DIR"
+          deployed_at() { stat -c %Y "$d/deployments-$1/smartcare-$1.war.deployed"; }
+          release_of() { basename "$(readlink -f "$d/releases/$1")"; }
+
+          iam_before=$(deployed_at iam); sleep 1
+          deploy/scripts/deploy-release.sh --only api release | tee only-api.log
+          grep -q 'installing api only' only-api.log
+          test "$(deployed_at iam)" = "$iam_before"
+          test "$(release_of current-api)" = "$GITHUB_SHA"
+
+          api_before=$(deployed_at api); sleep 1
+          deploy/scripts/deploy-release.sh --only iam release | tee only-iam.log
+          grep -q 'installing iam only' only-iam.log
+          test "$(deployed_at api)" = "$api_before"
+
+          echo "a bundle with another contract version is never installed alone"
+          next=1111111111111111111111111111111111111111
+          cp -r release contract2
+          sed -i -e "s/$GITHUB_SHA/$next/" -e 's/"contractVersion": *[0-9]*/"contractVersion": 2/' contract2/release.json
+          (cd contract2 && sha256sum core-1.0.jar api-1.0.war iam-1.0.war deploy-stack.tar.gz release.json > SHA256SUMS)
+          iam_before=$(deployed_at iam); api_before=$(deployed_at api); sleep 1
+          deploy/scripts/deploy-release.sh --only api contract2 | tee only-mismatch.log
+          grep -q 'differs from the running iam' only-mismatch.log
+          [ "$(deployed_at iam)" != "$iam_before" ] && [ "$(deployed_at api)" != "$api_before" ]
+          for link in current current-api current-iam; do test "$(release_of $link)" = "$next"; done
+
+          echo "back to this run's release, as a pair"
+          deploy/scripts/deploy-release.sh release
+          for link in current current-api current-iam; do test "$(release_of $link)" = "$GITHUB_SHA"; done
+
       - name: A broken release is rolled back as a pair
         run: |
           set -euo pipefail
@@ -498,7 +787,7 @@ jobs:
           test "$(basename "$(readlink -f "$SMARTCARE_DATA_DIR/releases/current")")" = "$GITHUB_SHA"
           curl -fsS --insecure --noproxy '*' https://localhost/smartcare/api/health > health.json
           grep -q '"status":"ok"' health.json
-          grep -q "rollback-from=0000000000000000000000000000000000000000 restored=$GITHUB_SHA" "$SMARTCARE_DATA_DIR/releases/history.log"
+          grep -q "rollback-from=0000000000000000000000000000000000000000 restored=iam:$GITHUB_SHA,api:$GITHUB_SHA," "$SMARTCARE_DATA_DIR/releases/history.log"
 
       - name: Container logs
         if: failure()
@@ -594,6 +883,15 @@ jobs:
           test -s "$SMARTCARE_DATA_DIR/deployments/smartcare-api.war"
           test -s "$SMARTCARE_DATA_DIR/deployments/smartcare-iam.war"
           docker image inspect smartcare/wildfly-native:pre-two-jvm > /dev/null
+          echo "the migration created the per-JVM secrets and accounts on the existing data"
+          grep -qE '^MONGO_API_PASSWORD=[0-9a-f]{48}$' "$SMARTCARE_DATA_DIR/smartcare.env"
+          grep -qE '^MONGO_IAM_PASSWORD=[0-9a-f]{48}$' "$SMARTCARE_DATA_DIR/smartcare.env"
+          sudo test -s "$SMARTCARE_DATA_DIR/secrets/api/service-token"
+          sudo test -s "$SMARTCARE_DATA_DIR/secrets/iam/service-token"
+          set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          docker exec smartcare-wildfly sh -c 'case "$MONGODB_URI" in mongodb://smartcare-api:*) ;; *) exit 1 ;; esac'
+          docker exec smartcare-wildfly-iam sh -c 'case "$MONGODB_URI" in mongodb://smartcare-iam:*) ;; *) exit 1 ;; esac'
+          bash deploy/tests/mongo-privileges.sh
 
       - name: Data intact after the upgrade
         run: |

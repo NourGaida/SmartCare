@@ -33,6 +33,7 @@ import com.smartcare.api.security.ApiDispatcher.Caller;
 import com.smartcare.api.security.ApiDispatcher.Result;
 import com.smartcare.core.audit.AuditCollection;
 import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.core.persistence.UserDirectory;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.core.security.Roles;
 import org.bson.Document;
@@ -323,6 +324,7 @@ class ApiAuthorizationMatrixTest {
         };
         schema = new SchemaInitializer(provider);
         schema.ensureReady();
+        UserDirectory.ensure(database); // IAM's view in production; the API reads names from it
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         user(A.patientId(), A.name(), Roles.PATIENT, now);
         user(B.patientId(), B.name(), Roles.PATIENT, now);

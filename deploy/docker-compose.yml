@@ -39,12 +39,17 @@ services:
       SMARTCARE_ROLE: edge
       SMARTCARE_PUBLIC_HOST: ${SMARTCARE_PUBLIC_HOST:?}
       SMARTCARE_KEYSTORE_PASSWORD: ${SMARTCARE_KEYSTORE_PASSWORD:?}
-      SMARTCARE_SERVICE_TOKEN: ${SMARTCARE_SERVICE_TOKEN:?}
+      # The token this JVM sends to IAM, re-read every 5 s (deploy/scripts/rotate-service-token.sh).
+      SMARTCARE_SERVICE_TOKEN_FILE: /run/secrets/smartcare/service-token
       SMARTCARE_HSTS: ${SMARTCARE_HSTS:-max-age=300}
       SMARTCARE_SESSION_SECURE: "true"
       SMARTCARE_IAM_HOST: wildfly-iam
       SMARTCARE_IAM_URL: http://wildfly-iam:8081/iam/api/
-      MONGODB_URI: mongodb://smartcare-app:${MONGO_APP_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
+      # 0 = off (default): every request is checked with IAM, so a logout takes effect at once.
+      # Do not enable in production without approval (ADR-0017, decision D10).
+      SMARTCARE_INTROSPECTION_CACHE_TTL_SECONDS: ${SMARTCARE_INTROSPECTION_CACHE_TTL_SECONDS:-0}
+      # Own account (role smartcareApi): its collections, find on user_directory, insert on audit_events.
+      MONGODB_URI: mongodb://smartcare-api:${MONGO_API_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
       MONGODB_DATABASE: smartcare
       MQTT_BROKER_URL: tcp://smartcare-mosquitto:1883
       MQTT_CLIENT_ID: smartcare-api
@@ -60,6 +65,8 @@ services:
       # Not under deployments/: WildFly scans subdirectories, so the one-JVM server (rollback)
       # would find this JVM's WAR there too and refuse to boot ("Duplicate resource").
       - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments-api:/opt/jboss/wildfly/standalone/deployments
+      # A directory, not a file: a rotated file (atomic rename) is seen without a restart.
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/secrets/api:/run/secrets/smartcare:ro
       - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/tls:/opt/smartcare/tls
       - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/acme:/opt/smartcare/acme:ro
     depends_on:
@@ -89,11 +96,13 @@ services:
     container_name: smartcare-wildfly-iam
     environment:
       SMARTCARE_ROLE: iam
-      SMARTCARE_SERVICE_TOKEN: ${SMARTCARE_SERVICE_TOKEN:?}
+      # Accepted tokens: current, and previous during a rotation; re-read every 5 s. Introspection
+      # answers only on the internal listener (8081) to callers without forwarding headers.
+      SMARTCARE_SERVICE_TOKEN_FILE: /run/secrets/smartcare/service-token
+      SMARTCARE_SERVICE_TOKEN_PREVIOUS_FILE: /run/secrets/smartcare/service-token-previous
       SMARTCARE_SESSION_SECURE: "true"
-      # TODO(TASK 03 Phase C): replaced by the internal-port check in IntrospectionResource.
-      SMARTCARE_INTROSPECTION_LOOPBACK_ONLY: "false"
-      MONGODB_URI: mongodb://smartcare-app:${MONGO_APP_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
+      # Own account (role smartcareIam): users, sessions, login_attempts, the view, insert on audit_events.
+      MONGODB_URI: mongodb://smartcare-iam:${MONGO_IAM_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
       MONGODB_DATABASE: smartcare
       MALLOC_ARENA_MAX: "2"
       JAVA_OPTS: >-
@@ -102,6 +111,7 @@ services:
         -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true
     volumes:
       - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/deployments-iam:/opt/jboss/wildfly/standalone/deployments
+      - ${SMARTCARE_DATA_DIR:-/srv/smartcare}/secrets/iam:/run/secrets/smartcare:ro
     depends_on:
       mongodb:
         condition: service_healthy
@@ -123,7 +133,12 @@ services:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?}
       MONGO_INITDB_DATABASE: smartcare
-      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?}
+      # Read by deploy/mongo/*.js when a new volume is initialised, and by mongo-accounts.sh.
+      # The root account stays in this container: no WildFly JVM receives it.
+      MONGO_API_PASSWORD: ${MONGO_API_PASSWORD:?}
+      MONGO_IAM_PASSWORD: ${MONGO_IAM_PASSWORD:?}
+      # Optional: the one-JVM stack's account, kept for a rollback until the "finalise" step.
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:-}
     volumes:
       - mongo-data:/data/db
       - mongo-config:/data/configdb

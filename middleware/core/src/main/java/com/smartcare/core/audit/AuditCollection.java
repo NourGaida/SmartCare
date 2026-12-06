@@ -10,33 +10,45 @@ import com.mongodb.client.model.ValidationAction;
 import com.mongodb.client.model.ValidationLevel;
 import com.mongodb.client.model.ValidationOptions;
 import com.smartcare.core.persistence.CollectionNames;
+import com.smartcare.core.persistence.MongoDefinitions;
 import org.bson.Document;
 
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.logging.Logger;
 
 /**
- * The {@code audit_events} collection (ADR-0015): validator and indexes. Both WARs write to it,
- * so both schema initializers call {@link #ensure}; it is idempotent. The validator refuses any
- * field outside the event schema, so no measurement value, secret or token can be stored.
+ * The {@code audit_events} collection (ADR-0015): validator and indexes, defined once in
+ * deploy/mongo/audit-events.json. The validator refuses any field outside the event schema, so
+ * no measurement value, secret or token can be stored.
+ *
+ * <p>In production each JVM's MongoDB account may only insert into this collection (ADR-0017):
+ * the deployment creates it with admin rights (deploy/scripts/mongo-accounts.sh), and
+ * {@link #ensure} then only checks that it exists. With an account that may create it (tests,
+ * the one-JVM stack), {@link #ensure} creates or updates it; it is idempotent either way.
  */
 public final class AuditCollection {
 
     public static final String NAME = CollectionNames.AUDIT_EVENTS;
     public static final List<String> FIELDS = List.of(
             "_id", "at", "requestId", "service", "actor", "client", "action", "target", "outcome", "status");
-    private static final int NAMESPACE_EXISTS = 48;
+    private static final Logger LOG = Logger.getLogger(AuditCollection.class.getName());
+    private static final Document DEFINITION = MongoDefinitions.load(MongoDefinitions.AUDIT_EVENTS);
 
     private AuditCollection() {
     }
 
     public static void ensure(MongoDatabase database) {
-        Document validator = new Document("$jsonSchema", schema());
+        Document validator = DEFINITION.get("validator", Document.class);
         try {
             database.createCollection(NAME, new CreateCollectionOptions().validationOptions(new ValidationOptions()
                     .validator(validator).validationAction(ValidationAction.ERROR).validationLevel(ValidationLevel.STRICT)));
         } catch (MongoCommandException e) {
-            if (e.getErrorCode() != NAMESPACE_EXISTS) {
+            if (e.getErrorCode() == MongoDefinitions.UNAUTHORIZED) {
+                requireExists(database);
+                return;
+            }
+            if (e.getErrorCode() != MongoDefinitions.NAMESPACE_EXISTS) {
                 throw e;
             }
             database.runCommand(new Document("collMod", NAME).append("validator", validator)
@@ -48,40 +60,26 @@ public final class AuditCollection {
         }
     }
 
+    /** An insert-only account cannot create the collection: it must already exist. */
+    private static void requireExists(MongoDatabase database) {
+        List<String> visible = database.listCollectionNames().authorizedCollections(true).into(new ArrayList<>());
+        if (!visible.contains(NAME)) {
+            throw new IllegalStateException(NAME + " does not exist and this account may not create it;"
+                    + " run deploy/scripts/mongo-accounts.sh");
+        }
+        LOG.fine(NAME + " is managed by the deployment; this account only inserts into it.");
+    }
+
     static List<IndexModel> indexes() {
-        return List.of(
-                new IndexModel(new Document("at", -1), new IndexOptions().name("ix_audit_at")),
-                new IndexModel(new Document("actor.userId", 1).append("at", -1), new IndexOptions().name("ix_audit_actor_at")),
-                new IndexModel(new Document("target.patientId", 1).append("at", -1), new IndexOptions().name("ix_audit_patient_at")));
+        List<IndexModel> indexes = new ArrayList<>();
+        for (Document index : DEFINITION.getList("indexes", Document.class)) {
+            indexes.add(new IndexModel(index.get("key", Document.class),
+                    new IndexOptions().name(index.getString("name"))));
+        }
+        return indexes;
     }
 
     static Document schema() {
-        Document nullableString = new Document("bsonType", List.of("string", "null"));
-        return new Document("bsonType", "object")
-                .append("required", FIELDS)
-                .append("additionalProperties", false)
-                .append("properties", new Document()
-                        .append("_id", new Document("bsonType", "string"))
-                        .append("at", new Document("bsonType", "date"))
-                        .append("requestId", new Document("bsonType", "string")
-                                .append("pattern", "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$"))
-                        .append("service", new Document("enum", List.of(AuditEvent.API, AuditEvent.IAM)))
-                        .append("actor", new Document("bsonType", "object")
-                                .append("required", List.of("userId", "role"))
-                                .append("additionalProperties", false)
-                                .append("properties", new Document()
-                                        .append("userId", nullableString)
-                                        .append("role", new Document("enum", Arrays.asList("PATIENT", "PROFESSIONAL", "ADMIN", null)))))
-                        .append("client", new Document("bsonType", "string").append("maxLength", 32))
-                        .append("action", new Document("bsonType", "string").append("pattern", "^[a-z]+(\\.[a-z]+)+$"))
-                        .append("target", new Document("bsonType", "object")
-                                .append("required", List.of("type", "id", "patientId"))
-                                .append("additionalProperties", false)
-                                .append("properties", new Document()
-                                        .append("type", new Document("bsonType", "string"))
-                                        .append("id", nullableString)
-                                        .append("patientId", nullableString)))
-                        .append("outcome", new Document("enum", List.of("allowed", "denied", "error")))
-                        .append("status", new Document("bsonType", "int").append("minimum", 100).append("maximum", 599)));
+        return DEFINITION.get("validator", Document.class).get("$jsonSchema", Document.class);
     }
 }

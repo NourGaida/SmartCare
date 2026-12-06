@@ -11,6 +11,7 @@ import com.mongodb.client.model.ValidationOptions;
 import com.smartcare.core.audit.AuditCollection;
 import com.smartcare.core.persistence.CollectionNames;
 import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.core.persistence.UserDirectory;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Initialized;
 import jakarta.enterprise.event.Observes;
@@ -22,7 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 
-/** IAM owns the users collection: its validator and unique indexes are created here only. */
+/**
+ * IAM owns the users collection: its validator and unique indexes are created here only, with
+ * the read-only user_directory view the API reads instead of users.
+ */
 @ApplicationScoped
 public class IdentitySchemaInitializer {
 
@@ -69,7 +73,10 @@ public class IdentitySchemaInitializer {
             MongoCollection<Document> users = database.getCollection(CollectionNames.USERS);
             users.createIndex(new Document("userId", 1), new IndexOptions().unique(true).name("uq_user_id"));
             users.createIndex(new Document("email", 1), new IndexOptions().unique(true).name("uq_user_email"));
+            // The API reads names and roles from this view, never from users (ADR-0017).
+            UserDirectory.ensure(database);
             // Both WARs write audit_events (insert only); both make sure it exists (ADR-0015).
+            // In production the deployment creates it and this only checks it (ADR-0017).
             AuditCollection.ensure(database);
             ready.set(true);
             return true;

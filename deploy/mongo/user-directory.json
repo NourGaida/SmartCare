@@ -1,0 +1,7 @@
+{
+  "view": "user_directory",
+  "viewOn": "users",
+  "pipeline": [
+    { "$project": { "_id": 0, "userId": 1, "displayName": 1, "role": 1, "active": 1 } }
+  ]
+}

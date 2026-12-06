@@ -5,10 +5,12 @@
 #
 # It stops the two-JVM containers, starts deploy/rollback/docker-compose.one-jvm.yml with the
 # image kept by the migration (smartcare/wildfly-native:pre-two-jvm), writes the one-jvm
-# layout, then installs the current release into the one-JVM deployments directory with
-# deploy-release.sh, which checks it through the public listener. Same project and volumes:
+# layout, then installs the running release into the one-JVM deployments directory with
+# deploy-release.sh --reinstall, which checks it through the public listener. Same project and volumes:
 # no MongoDB document is changed, and sessions stay valid. The one-JVM stack uses the
-# smartcare-app MongoDB account, which the migration keeps until the "finalise" step.
+# smartcare-app MongoDB account, which the migration keeps until the "finalise" step, and the
+# SMARTCARE_SERVICE_TOKEN value from the environment file (rotate-service-token.sh keeps it equal
+# to the token files). The two-JVM accounts, token files and directories are left in place.
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -60,11 +62,11 @@ echo one-jvm > "$data/stack-layout"
 chown "$deploy_user:$deploy_user" "$data/stack-layout"
 wait_for_boot smartcare-wildfly
 
-log "3/3 installing release $(basename "$(readlink -f "$data/releases/current")") into the one JVM"
+log "3/3 installing the running release into the one JVM"
 runuser -u "$deploy_user" -- env SMARTCARE_DATA_DIR="$data" SMARTCARE_ENV_FILE="$env_file" \
   SMARTCARE_VERIFY_TLS="${SMARTCARE_VERIFY_TLS:-true}" \
-  bash -c 'set -a; . "$SMARTCARE_ENV_FILE"; set +a; exec "$0" "$1"' \
-  "$here/deploy-release.sh" "$(readlink -f "$data/releases/current")"
+  bash -c 'set -a; . "$SMARTCARE_ENV_FILE"; set +a; exec "$0" --reinstall' \
+  "$here/deploy-release.sh"
 
 log "DONE: the one-JVM stack is serving again. deployments-api and deployments-iam are kept;"
 log "migrate-to-two-jvms.sh --yes can be run again."

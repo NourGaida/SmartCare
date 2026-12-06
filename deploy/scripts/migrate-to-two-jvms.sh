@@ -12,10 +12,15 @@
 #   1. keeps the running one-JVM image as smartcare/wildfly-native:pre-two-jvm (the way back);
 #   2. creates deployments-api and deployments-iam next to deployments/ (the WARs are copied,
 #      never moved: the one-JVM directory stays as it is for the rollback);
-#   3. builds the two-JVM image and switches the containers (same project, same volumes);
-#   4. waits for both JVMs to boot, then installs the current release into the two
-#      directories with deploy-release.sh, which checks it through the public listener.
-# It changes no MongoDB document. On any failure it runs rollback-to-one-jvm.sh.
+#   3. secrets: generates MONGO_API_PASSWORD and MONGO_IAM_PASSWORD in the environment file when
+#      they are missing (never printed), and writes the service-token files from
+#      SMARTCARE_SERVICE_TOKEN (rotate-service-token.sh --init);
+#   4. creates the per-JVM MongoDB accounts, audit_events and the user_directory view on the
+#      running MongoDB (mongo-accounts.sh; additive: smartcare-app stays for the rollback);
+#   5. builds the two-JVM image and switches the containers (same project, same volumes);
+#   6. waits for both JVMs to boot, then installs the running release into the two
+#      directories with deploy-release.sh --reinstall, which checks it through the public listener.
+# It changes no MongoDB document. On a failure from step 5 on it runs rollback-to-one-jvm.sh.
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -68,8 +73,6 @@ ls "$data"/deployments/smartcare-api.war "$data"/deployments/smartcare-iam.war >
 if [ -n "$(find "$data/deployments" -mindepth 1 -type d -print -quit)" ]; then
   die "$data/deployments contains directories; the one-JVM server would deploy what is inside them"
 fi
-"${compose[@]}" config --quiet || die "the two-JVM Compose file does not validate with $env_file"
-
 rollback() {
   trap - ERR
   log "FAILED: returning to the one-JVM stack"
@@ -81,27 +84,48 @@ rollback() {
 if ! docker image inspect "$kept_image" >/dev/null 2>&1; then
   docker tag "$legacy_image" "$kept_image"
 fi
-log "1/4 one-JVM image kept as $kept_image ($(docker image inspect --format '{{.Id}}' "$kept_image"))"
+log "1/6 one-JVM image kept as $kept_image ($(docker image inspect --format '{{.Id}}' "$kept_image"))"
 
 # --- 2. one deployments directory per JVM ------------------------------------------------------
 install -d -m 0770 -o "$container_uid" -g "$deploy_user" "$data/deployments-api" "$data/deployments-iam"
-log "2/4 created $data/deployments-api and $data/deployments-iam"
+log "2/6 created $data/deployments-api and $data/deployments-iam"
 
-# --- 3. switch the containers ------------------------------------------------------------------
+# --- 3. secrets for the two JVMs -----------------------------------------------------------------
+ensure_password() { # ensure_password <NAME>: a random value in the environment file if missing
+  local name="$1" value
+  value=$(sed -n "s/^$name=//p" "$env_file" | tail -n1)
+  if [ -z "$value" ]; then
+    sed -i "/^$name=$/d" "$env_file"
+    value=$(openssl rand -hex 24)
+    printf '%s=%s\n' "$name" "$value" >> "$env_file"
+    log "   generated $name in $env_file"
+  fi
+}
+ensure_password MONGO_API_PASSWORD
+ensure_password MONGO_IAM_PASSWORD
+SMARTCARE_DATA_DIR="$data" SMARTCARE_ENV_FILE="$env_file" "$here/rotate-service-token.sh" --init
+"${compose[@]}" config --quiet || die "the two-JVM Compose file does not validate with $env_file"
+log "3/6 secrets ready (MongoDB passwords in $env_file, token files in $data/secrets)"
+
+# --- 4. MongoDB accounts and deployment-owned objects (additive) -------------------------------
+SMARTCARE_DATA_DIR="$data" SMARTCARE_ENV_FILE="$env_file" "$here/mongo-accounts.sh"
+log "4/6 MongoDB accounts smartcare-api and smartcare-iam ready"
+
+# --- 5. switch the containers ------------------------------------------------------------------
 trap rollback ERR
-log "3/4 building the two-JVM image and switching the containers (short outage)"
+log "5/6 building the two-JVM image and switching the containers (short outage)"
 "${compose[@]}" "${profiles[@]}" build wildfly
 echo two-jvm > "$data/stack-layout"
 chown "$deploy_user:$deploy_user" "$data/stack-layout"
 "${compose[@]}" "${profiles[@]}" up -d --remove-orphans
 wait_for_boot smartcare-wildfly-iam smartcare-wildfly
 
-# --- 4. install and check the current release in the new layout -------------------------------
-log "4/4 installing release $(basename "$(readlink -f "$current")") into the two JVMs"
+# --- 6. install and check the running release in the new layout -------------------------------
+log "6/6 installing the running release into the two JVMs"
 runuser -u "$deploy_user" -- env SMARTCARE_DATA_DIR="$data" SMARTCARE_ENV_FILE="$env_file" \
   SMARTCARE_VERIFY_TLS="${SMARTCARE_VERIFY_TLS:-true}" \
-  bash -c 'set -a; . "$SMARTCARE_ENV_FILE"; set +a; exec "$0" "$1"' \
-  "$here/deploy-release.sh" "$(readlink -f "$current")"
+  bash -c 'set -a; . "$SMARTCARE_ENV_FILE"; set +a; exec "$0" --reinstall' \
+  "$here/deploy-release.sh"
 trap - ERR
 
 log "DONE: two JVMs are serving. The one-JVM files and image stay for the rollback:"
