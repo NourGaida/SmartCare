@@ -250,7 +250,9 @@ jobs:
           echo "JDK in the WildFly image (ADR-0017):"
           docker run --rm --entrypoint java smartcare/wildfly:ci -version 2>&1 | tee java-version.txt
           grep -q 'version "25' java-version.txt
-          grep -q 'HotSpot' java-version.txt
+          # HotSpot reports itself as "64-Bit Server VM"; OpenJ9 would say "OpenJ9 VM".
+          grep -q '64-Bit Server VM' java-version.txt
+          if grep -qi 'openj9' java-version.txt; then echo "::error::expected HotSpot, found OpenJ9"; exit 1; fi
           # An unknown role is refused before WildFly starts.
           if docker run --rm -e SMARTCARE_ROLE=both smartcare/wildfly:ci; then echo "::error::unknown role accepted"; exit 1; fi
 
