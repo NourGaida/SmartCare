@@ -14,7 +14,9 @@
 # A server still running the one-JVM stack is moved with deploy/scripts/migrate-to-two-jvms.sh
 # (deploy/README.md); deploy/rollback/docker-compose.one-jvm.yml is the way back.
 #
-# Memory: limits per container below; totals and server sizes in deploy/README.md.
+# Memory: limits per container below; totals and server sizes in deploy/README.md. Each JVM's
+# worst case (heap max + metaspace cap + code cache + direct memory + ~100 MB native) stays under
+# its mem_limit; measured in CI after the smoke flow: edge 436 MiB, IAM 382 MiB (TASK 03 B).
 name: smartcare
 
 x-restart: &restart
@@ -51,7 +53,7 @@ services:
       MQTT_TOPIC: smartcare/v1/raw/#
       MALLOC_ARENA_MAX: "2"
       JAVA_OPTS: >-
-        -Xms256m -Xmx512m -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=96m
+        -Xms256m -Xmx448m -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=96m
         -XX:MaxDirectMemorySize=32m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError
         -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true
     volumes:
@@ -95,7 +97,7 @@ services:
       MONGODB_DATABASE: smartcare
       MALLOC_ARENA_MAX: "2"
       JAVA_OPTS: >-
-        -Xms128m -Xmx320m -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=64m
+        -Xms128m -Xmx256m -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=64m
         -XX:MaxDirectMemorySize=16m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError
         -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true
     volumes:
