@@ -4,6 +4,14 @@
 # by variable name only. Exit 1 when any account can do more, or less, than its role says.
 set -euo pipefail
 
+# CI only. A "denied" check runs the real command (dropDatabase, drop, delete, update), so on a
+# database where a privilege was wrongly granted it would destroy data; the "allowed" insert
+# also leaves a privilege.check audit event that nobody can delete. GitHub Actions sets CI=true.
+if [ "${CI:-}" != true ]; then
+  echo "mongo-privileges.sh: CI only (CI=true); never run it against a database that holds real data" >&2
+  exit 2
+fi
+
 here="$(cd "$(dirname "$0")" && pwd)"
 container="${SMARTCARE_MONGO_CONTAINER:-smartcare-mongodb}"
 : "${MONGO_API_PASSWORD:?}" "${MONGO_IAM_PASSWORD:?}"

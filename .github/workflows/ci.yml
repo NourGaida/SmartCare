@@ -634,6 +634,9 @@ jobs:
           started_edge=$(docker inspect -f '{{.State.StartedAt}}' smartcare-wildfly)
           started_iam=$(docker inspect -f '{{.State.StartedAt}}' smartcare-wildfly-iam)
           digest() { sudo sha256sum "$1" | cut -d' ' -f1; }
+          # The secret directories are root/uid-1000 only: read through sudo, never with a shell
+          # redirect (which the runner's own shell would open). Values stay in pipes, never printed.
+          secret() { sudo cat "$1" | tr -d '[:space:]'; }
           old=$(digest "$d/secrets/iam/service-token")
 
           rm -f codes.txt stop-loop
@@ -653,9 +656,9 @@ jobs:
           echo "new token everywhere, previous slot empty, no JVM restarted"
           new=$(digest "$d/secrets/iam/service-token")
           [ "$new" != "$old" ] && [ "$(digest "$d/secrets/api/service-token")" = "$new" ]
-          [ -z "$(sudo tr -d '[:space:]' < "$d/secrets/iam/service-token-previous")" ]
+          [ -z "$(secret "$d/secrets/iam/service-token-previous")" ]
           [ "$(sed -n 's/^SMARTCARE_SERVICE_TOKEN=//p' "$d/smartcare.env" | tail -n1 | tr -d '[:space:]' | sha256sum | cut -d' ' -f1)" \
-            = "$(sudo tr -d '[:space:]' < "$d/secrets/api/service-token" | sha256sum | cut -d' ' -f1)" ]
+            = "$(secret "$d/secrets/api/service-token" | sha256sum | cut -d' ' -f1)" ]
           test "$(docker inspect -f '{{.State.StartedAt}}' smartcare-wildfly)" = "$started_edge"
           test "$(docker inspect -f '{{.State.StartedAt}}' smartcare-wildfly-iam)" = "$started_iam"
 
@@ -672,7 +675,7 @@ jobs:
           test "$(c -o /dev/null -w '%{http_code}' "$base/smartcare/api/me/alerts")" = 200
           docker logs smartcare-wildfly > edge.log 2>&1
           grep -q 'is valid again' edge.log
-          if grep -qF "$(sudo tr -d '[:space:]' < "$d/secrets/api/service-token")" edge.log; then
+          if grep -qF "$(secret "$d/secrets/api/service-token")" edge.log; then
             echo "::error::the token value appears in the log"; exit 1
           fi
 
