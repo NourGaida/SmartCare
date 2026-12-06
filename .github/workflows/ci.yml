@@ -207,8 +207,8 @@ jobs:
 
       - name: Lint deployment scripts
         run: |
-          for f in deploy/scripts/*.sh deploy/wildfly/entrypoint.sh; do bash -n "$f"; done
-          shellcheck --severity=error deploy/scripts/*.sh deploy/wildfly/entrypoint.sh
+          for f in deploy/scripts/*.sh deploy/tests/*.sh deploy/wildfly/entrypoint.sh; do bash -n "$f"; done
+          shellcheck --severity=error deploy/scripts/*.sh deploy/tests/*.sh deploy/wildfly/entrypoint.sh
 
       - name: Every pinned image tag exists (no "latest")
         run: |
@@ -280,6 +280,9 @@ jobs:
         run: |
           set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
           SMARTCARE_VERIFY_TLS=false EXPECTED_SHA="$GITHUB_SHA" deploy/scripts/deploy-release.sh release
+
+      - name: "Measure: memory after startup"
+        run: bash deploy/tests/measure-stack.sh memory after-startup smartcare-wildfly smartcare-mongodb smartcare-mosquitto smartcare-detector
 
       - name: End-to-end patient flow through IAM, API and direct MQTT ingestion
         run: |
@@ -371,6 +374,11 @@ jobs:
           test "$(c -o /dev/null -w '%{http_code}' -X POST "$base/iam/api/auth/logout")" = 403
           test "$(c -o /dev/null -w '%{http_code}' -X POST -H "X-CSRF-Token: $csrf" "$base/iam/api/auth/logout")" = 204
           test "$(c -o /dev/null -w '%{http_code}' "$base/smartcare/api/me/measurements")" = 401
+
+      - name: "Measure: memory after the smoke flow, and request latency with introspection"
+        run: |
+          bash deploy/tests/measure-stack.sh memory after-smoke smartcare-wildfly smartcare-mongodb smartcare-mosquitto smartcare-detector
+          bash deploy/tests/measure-stack.sh latency one-jvm 100
 
       - name: HTTPS, HSTS and redirect behaviour of the native listener
         run: |
