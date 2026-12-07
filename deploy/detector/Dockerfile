@@ -21,6 +21,8 @@ COPY --chown=root:root iot/detection/*.py /app/iot/detection/
 COPY --chown=root:root iot/simulator/simulator.py /app/iot/simulator/simulator.py
 COPY --chown=root:root iot/mlops/api /app/iot/mlops/api
 COPY --chown=root:root iot/mlops/features.py /app/iot/mlops/features.py
+COPY --chown=root:root iot/mlops/model_artifacts.py /app/iot/mlops/model_artifacts.py
+COPY --chown=root:root iot/mlops/observability.py /app/iot/mlops/observability.py
 COPY --chown=root:root iot/mlops/models/bidmc /app/iot/mlops/models/bidmc
 
 USER smartcare

@@ -1,168 +1,241 @@
-from pathlib import Path
-import hashlib
+
+"""Private experimental inference API. A failed model leaves liveness available."""
+
+import asyncio
+import logging
 import os
-import warnings
+from contextlib import asynccontextmanager
+from time import perf_counter
 
-import joblib
-import numpy as np
 import pandas as pd
-from fastapi import FastAPI
-from fastapi.encoders import jsonable_encoder
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, model_validator
-from sklearn.exceptions import InconsistentVersionWarning
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-ROOT = Path(__file__).resolve().parents[1]
-MODEL_PATH = ROOT / "models" / "bidmc" / "isolation_forest_bidmc.joblib"
+from iot.mlops.features import FEATURE_COLUMNS, WINDOW_SIZE, window_features
+from iot.mlops.model_artifacts import load_legacy_model, load_release
+from iot.mlops.observability import DriftMonitor, Metrics, rss_bytes
 
-# Bound untrusted input so a malformed request cannot allocate unbounded memory.
+LOG = logging.getLogger("smartcare.ml.api")
 MAX_DEVICE_ID_LENGTH = 64
 MAX_MEASUREMENTS = 128
 
-app = FastAPI(
-    title="SmartCare ML Inference API",
-    version="1.0.0",
-    description="Experimental anomaly detection on physiological measurements",
-)
+
+class PredictLimits:
+    def __init__(self, app, max_bytes, max_concurrent):
+        self.app = app
+        self.max_bytes = max_bytes
+        self.max_concurrent = max_concurrent
+        self.active = 0
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] != "/predict" or scope["method"] != "POST":
+            return await self.app(scope, receive, send)
+        metrics = scope["app"].state.metrics
+        started = perf_counter()
+        metrics.increment("ml_inference_requests_total")
+
+        async def record(response):
+            if response["type"] == "http.response.start":
+                succeeded = response["status"] == 200
+                metrics.increment("ml_inference_successes_total" if succeeded else "ml_inference_failures_total")
+                metrics.observe("ml_inference_ms", (perf_counter() - started) * 1000)
+            await send(response)
+
+        return await self.predict(scope, receive, record)
+
+    async def predict(self, scope, receive, send):
+        if self.active >= self.max_concurrent:
+            response = JSONResponse({"detail": "Inference capacity reached"}, status_code=429,
+                                    headers={"Retry-After": "1"})
+            return await response(scope, receive, send)
+
+        self.active += 1
+        try:
+            body = bytearray()
+            try:
+                async with asyncio.timeout(5):
+                    while True:
+                        part = await receive()
+                        if part["type"] == "http.disconnect":
+                            return
+                        chunk = part.get("body", b"")
+                        if len(chunk) > self.max_bytes - len(body):
+                            response = JSONResponse({"detail": "Request body too large"}, status_code=413)
+                            return await response(scope, receive, send)
+                        body.extend(chunk)
+                        if not part.get("more_body", False):
+                            break
+            except TimeoutError:
+                response = JSONResponse({"detail": "Request body timeout"}, status_code=408)
+                return await response(scope, receive, send)
+
+            async def replay():
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+            return await self.app(scope, replay, send)
+        finally:
+            self.active -= 1
+
+
+def bounded_env(name, default, maximum):
+    value = int(os.getenv(name, default))
+    if not 1 <= value <= maximum:
+        raise ValueError(f"{name} outside allowed range")
+    return value
+
+
+def load_configured_model():
+    directory = os.getenv("SMARTCARE_MODEL_BUNDLE")
+    if directory:
+        return load_release(directory, os.getenv("SMARTCARE_MODEL_MANIFEST_SHA256"), os.getenv("SMARTCARE_MODEL_VERSION"))
+    if os.getenv("SMARTCARE_MODEL_VERSION") or os.getenv("SMARTCARE_MODEL_MANIFEST_SHA256"):
+        raise ValueError("Pinned model settings require SMARTCARE_MODEL_BUNDLE")
+    model = load_legacy_model()
+    expected = os.getenv("SMARTCARE_MODEL_SHA256")
+    if expected and expected.lower() != model.manifest["artifact_sha256"]:
+        raise ValueError("Legacy model pin differs")
+    return model
+
+
+@asynccontextmanager
+async def lifespan(application):
+    application.state.model = None
+    application.state.metrics = Metrics()
+    try:
+        application.state.model = load_configured_model()
+        LOG.info("model_loaded version=%s", application.state.model.manifest["model_version"])
+    except Exception as exc:
+        LOG.error("model_unavailable error_type=%s", type(exc).__name__)
+    model = application.state.model
+    application.state.metrics.set("ml_model_available", int(model is not None))
+    for name in ("requests", "successes", "failures", "anomalies", "invalid_windows"):
+        application.state.metrics.increment(f"ml_inference_{name}_total", 0)
+    application.state.drift = DriftMonitor(model.manifest.get("reference", {}) if model else {},
+                                          application.state.metrics,
+                                          max(100, bounded_env("SMARTCARE_ML_DRIFT_SAMPLES", 250, 10000)))
+    yield
+    application.state.model = None
+
+
+app = FastAPI(title="SmartCare ML Inference API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(PredictLimits,
+                   max_bytes=bounded_env("SMARTCARE_ML_MAX_REQUEST_BYTES", 8192, 65536),
+                   max_concurrent=bounded_env("SMARTCARE_ML_MAX_CONCURRENCY", 2, 16))
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request, exc):
-    # A rejected non-finite value (NaN/Infinity) must not be echoed back: the raw
-    # input would make the 422 body itself fail to serialize and surface as a 500.
-    # Keep type/loc/msg (what a client needs) and drop the un-serialisable payload.
-    safe = [{k: v for k, v in dict(err).items() if k not in ("input", "ctx")}
-            for err in exc.errors()]
-    return JSONResponse(status_code=422, content=jsonable_encoder({"detail": safe}))
-
-
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 16), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def load_model(path):
-    # Reject an artifact built against a different scikit-learn version.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", InconsistentVersionWarning)
-        return joblib.load(path)
-
-
-# Load the local trained model bundle once at startup, pinned by content hash.
-model_checksum = file_sha256(MODEL_PATH)
-_expected_checksum = os.getenv("SMARTCARE_MODEL_SHA256")
-if _expected_checksum and _expected_checksum.lower() != model_checksum:
-    raise RuntimeError(
-        "Model checksum mismatch: refusing to serve an artifact that is not the "
-        "approved release (set SMARTCARE_MODEL_SHA256 to the approved digest)."
-    )
-bundle = load_model(MODEL_PATH)
-pipeline = bundle["pipeline"]
-features = bundle["features"]
-threshold = float(bundle["threshold"])
-window_size = int(bundle["window_size"])
+    request.app.state.metrics.increment("ml_inference_invalid_windows_total")
+    safe = [{k: v for k, v in error.items() if k in ("type", "loc", "msg")} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": safe})
 
 
 class Measurement(BaseModel):
-    timestampSeconds: int = Field(ge=0)
-    # allow_inf_nan=False makes NaN/Infinity an explicit 422 rather than a 500 downstream.
+    model_config = ConfigDict(extra="forbid", strict=True)
+    timestampSeconds: int = Field(ge=0, le=253402300799)
     heartRate: float = Field(ge=30, le=220, allow_inf_nan=False)
     spo2: float = Field(ge=50, le=100, allow_inf_nan=False)
 
 
 class PredictionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
     deviceId: str = Field(min_length=1, max_length=MAX_DEVICE_ID_LENGTH)
     measurements: list[Measurement] = Field(max_length=MAX_MEASUREMENTS)
 
     @model_validator(mode="after")
     def validate_window(self):
-        if len(self.measurements) != window_size:
-            raise ValueError(
-                f"Exactly {window_size} measurements are required"
-            )
-
+        if len(self.measurements) != WINDOW_SIZE:
+            raise ValueError(f"Exactly {WINDOW_SIZE} measurements are required")
         times = [m.timestampSeconds for m in self.measurements]
-
         if any(b - a != 1 for a, b in zip(times, times[1:])):
-            raise ValueError(
-                "Measurements must be consecutive at 1-second intervals"
-            )
-
+            raise ValueError("Measurements must be consecutive at 1-second intervals")
         return self
 
 
 def extract_features(measurements):
-    hr = np.array([m.heartRate for m in measurements])
-    spo2 = np.array([m.spo2 for m in measurements])
+    return window_features([m.timestampSeconds for m in measurements],
+                           [m.heartRate for m in measurements], [m.spo2 for m in measurements])
 
-    return {
-        "hr_mean": float(np.mean(hr)),
-        "hr_std": float(np.std(hr)),
-        "hr_min": float(np.min(hr)),
-        "hr_max": float(np.max(hr)),
-        "hr_delta": float(hr[-1] - hr[0]),
-        "spo2_mean": float(np.mean(spo2)),
-        "spo2_std": float(np.std(spo2)),
-        "spo2_min": float(np.min(spo2)),
-        "spo2_max": float(np.max(spo2)),
-        "spo2_delta": float(spo2[-1] - spo2[0]),
-    }
+
+def unavailable():
+    return JSONResponse({"status": "unavailable", "modelLoaded": False}, status_code=503)
 
 
 @app.get("/health")
-def health():
-    return {
-        "status": "ok",
-        "modelLoaded": True,
-    }
+def health(request: Request):
+    if request.app.state.model is None:
+        return unavailable()
+    return {"status": "ok", "modelLoaded": True}
 
 
 @app.get("/health/live")
 def live():
-    # Liveness: the process is up and serving; says nothing about the model.
     return {"status": "alive"}
 
 
 @app.get("/health/ready")
-def ready():
-    # Readiness: the approved model artifact is loaded and ready to score.
-    return {"status": "ready", "modelLoaded": True, "modelChecksum": model_checksum}
+def ready(request: Request):
+    model = request.app.state.model
+    if model is None:
+        return unavailable()
+    return {"status": "ready", "modelLoaded": True, "modelChecksum": model.manifest["artifact_sha256"],
+            "modelVersion": model.manifest["model_version"]}
 
 
 @app.get("/model-info")
-def model_info():
+def model_info(request: Request):
+    model = request.app.state.model
+    if model is None:
+        return unavailable()
     return {
-        "model": "IsolationForest",
-        "dataset": bundle["dataset"],
-        "windowSize": window_size,
-        "features": features,
-        "threshold": threshold,
-        "modelChecksum": model_checksum,
+        "model": "IsolationForest" if model.manifest["algorithm"] == "isolation_forest" else model.manifest["algorithm"],
+        "modelVersion": model.manifest["model_version"],
+        "dataset": model.manifest["dataset"],
+        "windowSize": WINDOW_SIZE,
+        "features": FEATURE_COLUMNS,
+        "threshold": model.manifest["threshold"],
+        "modelChecksum": model.manifest["artifact_sha256"],
         "mode": "shadow",
         "clinicalValidation": False,
     }
 
 
+@app.get("/metrics", include_in_schema=False)
+def metrics(request: Request):
+    state = request.app.state
+    state.metrics.set("ml_api_rss_bytes", rss_bytes())
+    output = state.metrics.render()
+    if state.model:
+        version = state.model.manifest["model_version"]
+        output += f'# TYPE smartcare_ml_model_info gauge\nsmartcare_ml_model_info{{version="{version}"}} 1\n'
+    return Response(output, media_type="text/plain; version=0.0.4")
+
+
 @app.post("/predict")
-def predict(request: PredictionRequest):
-    feature_values = extract_features(request.measurements)
-
-    X = pd.DataFrame([feature_values], columns=features)
-
-    score = float(-pipeline.decision_function(X)[0])
-    flagged = bool(score >= threshold)
-
+def predict(payload: PredictionRequest, request: Request):
+    model = request.app.state.model
+    if model is None:
+        return unavailable()
+    feature_values = extract_features(payload.measurements)
+    frame = pd.DataFrame([feature_values], columns=FEATURE_COLUMNS)
+    score = float(model.scores(frame)[0])
+    threshold = model.manifest["threshold"]
+    state = request.app.state
+    distribution = model.manifest.get("reference", {}).get("score")
+    bounds = tuple(distribution["edges"]) if distribution else (-0.5, -0.25, -0.1, 0, 0.1, 0.25, 0.5)
+    state.metrics.observe("ml_anomaly_score", score, bounds)
+    state.metrics.increment("ml_inference_anomalies_total", int(score >= threshold))
+    state.drift.record({**feature_values, "score": score})
     return {
-        "deviceId": request.deviceId,
-        "model": "IsolationForest",
-        "modelChecksum": model_checksum,
+        "deviceId": payload.deviceId,
+        "model": "IsolationForest" if model.manifest["algorithm"] == "isolation_forest" else model.manifest["algorithm"],
+        "modelVersion": model.manifest["model_version"],
+        "modelChecksum": model.manifest["artifact_sha256"],
         "anomalyScore": score,
         "threshold": threshold,
-        "flagged": flagged,
+        "flagged": score >= threshold,
         "mode": "shadow",
         "clinicalAlert": False,
     }
