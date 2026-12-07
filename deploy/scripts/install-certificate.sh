@@ -28,12 +28,20 @@ openssl pkcs12 -export -in "$lineage/fullchain.pem" -inkey "$lineage/privkey.pem
 expected=$(openssl x509 -in "$lineage/cert.pem" -noout -fingerprint -sha256)
 chown "$uid" "$new"; chmod 0600 "$new"
 
-[ -s "$keystore" ] && cp -p "$keystore" "$keystore.previous"
+had_keystore=false
+if [ -s "$keystore" ]; then
+  cp -p "$keystore" "$keystore.previous"
+  had_keystore=true
+fi
 mv -f "$new" "$keystore"
-reload
-if [ "$(served_fingerprint)" != "$expected" ]; then
-  log "served certificate does not match the new one; restoring the previous key store"
-  if [ -s "$keystore.previous" ]; then mv -f "$keystore.previous" "$keystore"; reload; fi
+if ! reload || [ "$(served_fingerprint)" != "$expected" ]; then
+  log "could not verify the new certificate in WildFly; restoring the previous key store"
+  if "$had_keystore"; then
+    mv -f "$keystore.previous" "$keystore"
+    reload
+  else
+    rm -f "$keystore"
+  fi
   exit 1
 fi
 log "installed $(openssl x509 -in "$lineage/cert.pem" -noout -subject -enddate | tr '\n' ' ')"
