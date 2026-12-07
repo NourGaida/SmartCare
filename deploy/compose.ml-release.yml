@@ -1,0 +1,14 @@
+# Optional pinned bundle selected by the operator after approval.
+services:
+  ml-api:
+    environment:
+      SMARTCARE_MODEL_BUNDLE: /app/model-release
+      SMARTCARE_MODEL_VERSION: ${SMARTCARE_MODEL_VERSION:?approved model version required}
+      SMARTCARE_MODEL_MANIFEST_SHA256: ${SMARTCARE_MODEL_MANIFEST_SHA256:?approved manifest SHA-256 required}
+    volumes:
+      - type: bind
+        source: ${SMARTCARE_ML_MODEL_DIR:?approved release directory required}
+        target: /app/model-release
+        read_only: true
+        bind:
+          create_host_path: false
