@@ -10,8 +10,12 @@ CHECKSUMS = Path(__file__).with_name("config") / "bidmc-1.0.0-sha256.txt"
 
 
 def bidmc_checksums():
-    return {Path(path).name: checksum for checksum, path in
-            (line.split() for line in CHECKSUMS.read_text(encoding="utf-8").splitlines())}
+    return {
+        Path(path).name: checksum
+        for checksum, path in (
+            line.split() for line in CHECKSUMS.read_text(encoding="utf-8").splitlines()
+        )
+    }
 
 
 def acquire(output):
@@ -20,7 +24,9 @@ def acquire(output):
         path = output / name
         if path.exists():
             if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-                raise ValueError(f"Existing input differs from official BIDMC bytes: {name}")
+                raise ValueError(
+                    f"Existing input differs from official BIDMC bytes: {name}"
+                )
             continue
         with urlopen(BIDMC_URL + name, timeout=15) as response:
             content = response.read(65537)
