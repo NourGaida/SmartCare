@@ -1,0 +1,8 @@
+{
+  "dataset": "synthetic",
+  "source": "SmartCare simulator scenarios",
+  "license": "Generated project fixtures for engineering evaluation",
+  "seed": 42,
+  "sessions_per_scenario": 12,
+  "holdout_fraction": 0.17
+}
