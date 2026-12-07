@@ -19,9 +19,17 @@ public record MlPrediction(
         Double threshold,
         boolean isAnomaly,
         String modelChecksum,
+        String modelVersion,
         String mode,
         boolean clinicalAlert,
         Instant createdAt) {
+
+    public MlPrediction(String predictionId, String deviceId, String assignmentId, long windowStart,
+                        long windowEnd, int windowSize, double anomalyScore, Double threshold,
+                        boolean isAnomaly, String modelChecksum, String mode, boolean clinicalAlert, Instant createdAt) {
+        this(predictionId, deviceId, assignmentId, windowStart, windowEnd, windowSize, anomalyScore, threshold,
+                isAnomaly, modelChecksum, null, mode, clinicalAlert, createdAt);
+    }
 
     public MlPrediction {
         if (predictionId == null || predictionId.isBlank()) {
@@ -35,6 +43,9 @@ public record MlPrediction(
         }
         if (clinicalAlert) {
             throw new IllegalArgumentException("clinicalAlert must be false for experimental predictions");
+        }
+        if (!Double.isFinite(anomalyScore) || threshold != null && !Double.isFinite(threshold)) {
+            throw new IllegalArgumentException("Prediction values must be finite");
         }
         if (createdAt == null) {
             throw new IllegalArgumentException("createdAt is required");

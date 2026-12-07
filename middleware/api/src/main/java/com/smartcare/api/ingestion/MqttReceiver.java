@@ -1,5 +1,6 @@
 package com.smartcare.api.ingestion;
 
+import com.smartcare.api.persistence.Measurement;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Initialized;
@@ -14,6 +15,7 @@ import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 
 import java.time.Instant;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +34,7 @@ public class MqttReceiver {
 
     static final long DEFAULT_RECONNECT_DELAY_MS = 5_000L;
     private static final long CONNECT_TIMEOUT_MS = 10_000L;
+    private static final int MAX_PREDICTION_ATTEMPTS = 3;
     private static final Logger LOG = Logger.getLogger(MqttReceiver.class.getName());
 
     private final IngestionConfig config;
@@ -43,6 +46,9 @@ public class MqttReceiver {
     private final long reconnectDelayMs;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean reconnectScheduled = new AtomicBoolean();
+    private final ArrayBlockingQueue<PredictionAttempt> predictionQueue = new ArrayBlockingQueue<>(128);
+
+    private record PredictionAttempt(byte[] payload, int attempts, long dueNanos) { }
 
     private volatile MqttAsyncClient client;
     private ScheduledExecutorService scheduler;
@@ -100,12 +106,18 @@ public class MqttReceiver {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        scheduler = Executors.newScheduledThreadPool(predictions == null ? 1 : 2, runnable -> {
             Thread thread = new Thread(runnable, "mqtt-receiver");
             thread.setDaemon(true);
             return thread;
         });
         scheduler.schedule(this::connect, 0L, TimeUnit.MILLISECONDS);
+        if (detectorEvents != null) {
+            scheduler.scheduleWithFixedDelay(this::publishPendingNotifications, 250, 250, TimeUnit.MILLISECONDS);
+        }
+        if (predictions != null) {
+            scheduler.scheduleWithFixedDelay(this::persistPredictions, 250, 250, TimeUnit.MILLISECONDS);
+        }
     }
 
     @PreDestroy
@@ -222,10 +234,10 @@ public class MqttReceiver {
                 return;
             }
             if (predictions != null && PredictionMessageHandler.PREDICTIONS_TOPIC.equals(topic)) {
-                try {
-                    predictions.handle(message.getPayload());
-                } catch (RuntimeException e) {
-                    LOG.warning("Prediction persistence failed: " + e.getClass().getSimpleName());
+                byte[] payload = message.getPayload();
+                if (payload.length <= PredictionMessageHandler.MAX_PAYLOAD_BYTES
+                        && !predictionQueue.offer(new PredictionAttempt(payload, 0, System.nanoTime()))) {
+                    LOG.warning("Prediction persistence queue full");
                 }
                 return;
             }
@@ -239,8 +251,6 @@ public class MqttReceiver {
                                 && sequences.recordAndCheckLate(result.deviceId(), result.bootId(), result.sequence())) {
                             // Stored as history, but the duration rules only see ordered samples.
                             counters.outOfOrder();
-                        } else {
-                            notifyDetector(result, message);
                         }
                     }
                     case DUPLICATE -> counters.duplicate();
@@ -264,6 +274,28 @@ public class MqttReceiver {
         }
     }
 
+    private void persistPredictions() {
+        int batch = Math.min(predictionQueue.size(), 8);
+        for (int i = 0; i < batch; i++) {
+            PredictionAttempt pending = predictionQueue.poll();
+            if (pending == null) return;
+            if (System.nanoTime() - pending.dueNanos() < 0) {
+                if (!predictionQueue.offer(pending)) LOG.warning("Prediction persistence queue full during retry");
+                continue;
+            }
+            try {
+                predictions.handle(pending.payload());
+            } catch (RuntimeException e) {
+                int attempts = pending.attempts() + 1;
+                long delay = TimeUnit.MILLISECONDS.toNanos(250L << attempts);
+                if (attempts >= MAX_PREDICTION_ATTEMPTS || !predictionQueue.offer(
+                        new PredictionAttempt(pending.payload(), attempts, System.nanoTime() + delay))) {
+                    LOG.warning("Prediction persistence retries exhausted: " + e.getClass().getSimpleName());
+                }
+            }
+        }
+    }
+
     private void publishRejection(IngestionResult result) {
         String prefix = config.rejectedTopicPrefix();
         MqttAsyncClient current = client;
@@ -276,16 +308,17 @@ public class MqttReceiver {
         }
     }
 
-    private void notifyDetector(IngestionResult result, MqttMessage message) {
-        if (detectorEvents == null) return;
+    private void publishPendingNotifications() {
+        MqttAsyncClient current = client;
+        if (!running.get() || current == null || !current.isConnected()) return;
         try {
-            // The detector only receives measurements after a successful MongoDB write, enriched
-            // with the trusted assignment identity so downstream windows cannot mix patients.
-            byte[] payload = PersistedMessage.withAssignmentId(
-                    message.getPayload(), handler.assignmentId(result));
-            client.publish(DetectionEventHandler.PERSISTED_PREFIX + result.deviceId(), payload, 1, false);
-        } catch (MqttException e) {
-            LOG.warning("Could not notify the detector about a persisted measurement: " + e.getReasonCode());
+            for (Measurement measurement : handler.pendingNotifications(16)) {
+                current.publish(DetectionEventHandler.PERSISTED_PREFIX + measurement.deviceId(),
+                        PersistedMessage.fromStored(measurement), 1, false).waitForCompletion(2_000);
+                handler.notificationDelivered(measurement);
+            }
+        } catch (MqttException | RuntimeException e) {
+            LOG.fine("Persisted notification deferred: " + e.getClass().getSimpleName());
         }
     }
 }

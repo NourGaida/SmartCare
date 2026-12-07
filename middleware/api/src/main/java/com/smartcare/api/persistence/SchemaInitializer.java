@@ -186,7 +186,8 @@ public class SchemaInitializer {
                 .append("clockStatus", new Document("bsonType", "string"))
                 .append("source", new Document("bsonType", List.of("string", "null")))
                 .append("patientId", new Document("bsonType", List.of("string", "null")))
-                .append("schemaVersion", new Document("bsonType", List.of("int", "null")));
+                .append("schemaVersion", new Document("bsonType", List.of("int", "null")))
+                .append(MeasurementRepository.NOTIFICATION_PENDING, new Document("bsonType", "bool"));
 
         Document goodQuality = new Document("required", List.of("quality", "heartRate", "spo2"))
                 .append("properties", new Document()
@@ -212,7 +213,10 @@ public class SchemaInitializer {
                 new IndexModel(DUPLICATE_INDEX_KEYS,
                         new IndexOptions().unique(true).name(DUPLICATE_INDEX_NAME)),
                 new IndexModel(new Document("patientId", 1).append("acquiredAt", -1).append("_id", -1),
-                        new IndexOptions().name(MEASUREMENT_PAGING_INDEX)));
+                        new IndexOptions().name(MEASUREMENT_PAGING_INDEX)),
+                new IndexModel(new Document("receivedAt", 1).append("_id", 1), new IndexOptions()
+                        .name("ix_pending_notification")
+                        .partialFilterExpression(new Document(MeasurementRepository.NOTIFICATION_PENDING, true))));
     }
 
     private static List<IndexModel> alertsIndexes() {
