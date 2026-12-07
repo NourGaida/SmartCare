@@ -27,21 +27,23 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 class MqttReceiverIntegrationTest {
 
-    private static final String BROKER_URL = "tcp://127.0.0.1:1883";
+    private static final int BROKER_PORT = Integer.parseInt(System.getenv().getOrDefault("SMARTCARE_TEST_MQTT_PORT", "1883"));
+    private static final String BROKER_URL = "tcp://127.0.0.1:" + BROKER_PORT;
 
     @Test
     void storesDeduplicatesAndResubscribesAfterBrokerTakeover() throws Exception {
-        Assumptions.assumeTrue(brokerReachable(), "Mosquitto is not reachable on 127.0.0.1:1883");
+        Assumptions.assumeTrue(brokerReachable(), "Mosquitto is not reachable on 127.0.0.1:" + BROKER_PORT);
 
         MongoClient mongoClient = IngestionMongoSupport.newClient();
         MqttClient publisher = null;
         MqttClient takeover = null;
         MqttReceiver receiver = null;
+        MongoDatabase database = null;
         try {
             Assumptions.assumeTrue(IngestionMongoSupport.reachable(mongoClient),
                     "MongoDB is not reachable on localhost:27017");
 
-            MongoDatabase database = mongoClient.getDatabase(IngestionMongoSupport.DATABASE);
+            database = mongoClient.getDatabase(IngestionMongoSupport.DATABASE);
             database.drop();
             MeasurementRepository repository = IngestionMongoSupport.newRepository(database);
 
@@ -107,8 +109,11 @@ class MqttReceiverIntegrationTest {
             }
             closeQuietly(takeover);
             closeQuietly(publisher);
-            mongoClient.getDatabase(IngestionMongoSupport.DATABASE).drop();
-            mongoClient.close();
+            try {
+                if (database != null) database.drop();
+            } finally {
+                mongoClient.close();
+            }
         }
     }
 
@@ -137,7 +142,7 @@ class MqttReceiverIntegrationTest {
 
     private static boolean brokerReachable() {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress("127.0.0.1", 1883), 500);
+            socket.connect(new InetSocketAddress("127.0.0.1", BROKER_PORT), 500);
             return true;
         } catch (IOException e) {
             return false;

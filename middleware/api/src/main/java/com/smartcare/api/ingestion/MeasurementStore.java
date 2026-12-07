@@ -4,10 +4,22 @@ import com.smartcare.api.persistence.Measurement;
 import com.smartcare.api.persistence.SaveResult;
 
 import java.util.Optional;
+import java.util.List;
 
 public interface MeasurementStore {
 
     SaveResult save(Measurement measurement);
+
+    default SaveResult saveForNotification(Measurement measurement) {
+        return save(measurement);
+    }
+
+    default List<Measurement> pendingNotifications(int limit) {
+        return List.of();
+    }
+
+    default void notificationDelivered(Measurement measurement) {
+    }
 
     /**
      * The authoritative patientId stored for a persisted measurement, used to derive the

@@ -1,7 +1,6 @@
 package com.smartcare.api.ingestion;
 
 import com.smartcare.api.persistence.MlPrediction;
-import com.smartcare.core.persistence.SchemaNotReadyException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.json.Json;
@@ -14,7 +13,6 @@ import jakarta.json.JsonValue;
 
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
-import java.util.logging.Logger;
 
 /**
  * Persists experimental ML predictions received on {@code smartcare/v1/ml/predictions}.
@@ -29,7 +27,6 @@ public class PredictionMessageHandler {
     public static final String PREDICTIONS_TOPIC = "smartcare/v1/ml/predictions";
     static final int MAX_PAYLOAD_BYTES = 8 * 1024;
 
-    private static final Logger LOG = Logger.getLogger(PredictionMessageHandler.class.getName());
 
     private final PredictionStore store;
 
@@ -62,11 +59,16 @@ public class PredictionMessageHandler {
         String deviceId = string(json, "deviceId");
         Double anomalyScore = number(json, "anomalyScore");
         if (predictionId == null || predictionId.isBlank()
-                || deviceId == null || deviceId.isBlank() || anomalyScore == null) {
+                || predictionId.length() > 96 || deviceId == null || deviceId.isBlank()
+                || deviceId.length() > 64 || anomalyScore == null || !Double.isFinite(anomalyScore)) {
             return false;
         }
 
         String mode = string(json, "mode");
+        String version = string(json, "modelVersion");
+        if (mode != null && !"shadow".equals(mode) || version != null && !version.matches("[a-z0-9_-]{1,96}")) {
+            return false;
+        }
         MlPrediction prediction;
         try {
             prediction = new MlPrediction(
@@ -80,23 +82,16 @@ public class PredictionMessageHandler {
                     number(json, "threshold"),
                     json.getBoolean("isAnomaly", false),
                     string(json, "modelChecksum"),
-                    mode == null || mode.isBlank() ? "shadow" : mode,
+                    version,
+                    "shadow",
                     false,                 // never trust an incoming clinicalAlert
                     Instant.now());        // server-authoritative timestamp
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | ClassCastException e) {
             return false;
         }
 
-        try {
-            store.save(prediction);
-            return true;
-        } catch (SchemaNotReadyException e) {
-            LOG.warning("Prediction store not ready; dropping " + predictionId);
-            return false;
-        } catch (RuntimeException e) {
-            LOG.warning("Prediction store failure for " + predictionId + ": " + e.getClass().getSimpleName());
-            return false;
-        }
+        store.save(prediction);
+        return true;
     }
 
     private static String string(JsonObject json, String name) {

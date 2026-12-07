@@ -28,16 +28,19 @@ import java.util.logging.Logger;
 
 import static com.mongodb.client.model.Filters.and;
 import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.gt;
 import static com.mongodb.client.model.Filters.gte;
 import static com.mongodb.client.model.Filters.lt;
 import static com.mongodb.client.model.Sorts.ascending;
 import static com.mongodb.client.model.Sorts.descending;
+import static com.mongodb.client.model.Updates.unset;
 
 @ApplicationScoped
 public class MeasurementRepository implements MeasurementStore {
 
     private static final Logger LOG = Logger.getLogger(MeasurementRepository.class.getName());
     static final String TIME = "acquiredAt";
+    static final String NOTIFICATION_PENDING = "notificationPending";
 
     private final MongoCollection<Document> collection;
     private final SchemaInitializer schemaInitializer;
@@ -76,20 +79,48 @@ public class MeasurementRepository implements MeasurementStore {
 
     @Override
     public SaveResult save(Measurement measurement) {
+        return insert(measurement, false);
+    }
+
+    @Override
+    public SaveResult saveForNotification(Measurement measurement) {
+        return insert(measurement, true);
+    }
+
+    private SaveResult insert(Measurement measurement, boolean notify) {
         schemaInitializer.ensureReady();
         Measurement toStore = resolveOwnership(measurement);
+        Document document = MeasurementMapper.toDocument(toStore);
+        // The MQTT callback serializes raw measurements. Store the notification marker
+        // in the same document and suppress late sequences, including after a restart.
+        if (notify && collection.find(and(eq("deviceId", toStore.deviceId()), eq("bootId", toStore.bootId()),
+                gt("sequence", toStore.sequence()))).projection(new Document("_id", 1)).first() == null) {
+            document.append(NOTIFICATION_PENDING, true);
+        }
         try {
-            collection.insertOne(MeasurementMapper.toDocument(toStore));
+            collection.insertOne(document);
             return SaveResult.SAVED;
         } catch (MongoWriteException e) {
             if (e.getError().getCategory() != ErrorCategory.DUPLICATE_KEY) {
                 throw e;
             }
             duplicatesRejected.incrementAndGet();
-            LOG.info("Duplicate measurement rejected: deviceId=" + measurement.deviceId()
-                    + ", sequence=" + measurement.sequence());
+            LOG.fine("Duplicate measurement rejected");
             return SaveResult.DUPLICATE;
         }
+    }
+
+    @Override
+    public List<Measurement> pendingNotifications(int limit) {
+        schemaInitializer.ensureReady();
+        return collection.find(eq(NOTIFICATION_PENDING, true)).sort(ascending("receivedAt", "_id"))
+                .limit(limit).map(MeasurementMapper::fromDocument).into(new ArrayList<>());
+    }
+
+    @Override
+    public void notificationDelivered(Measurement measurement) {
+        collection.updateOne(keyFilter(measurement.deviceId(), measurement.bootId(), measurement.sequence()),
+                unset(NOTIFICATION_PENDING));
     }
 
     private Measurement resolveOwnership(Measurement measurement) {

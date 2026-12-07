@@ -67,7 +67,7 @@ public class MlPredictionRepository implements PredictionStore {
             if (e.getError().getCategory() != ErrorCategory.DUPLICATE_KEY) {
                 throw e;
             }
-            LOG.fine("Duplicate prediction ignored: " + prediction.predictionId());
+            LOG.fine("Duplicate prediction ignored");
             return SaveResult.DUPLICATE;
         }
     }
@@ -120,6 +120,7 @@ public class MlPredictionRepository implements PredictionStore {
                 .append("threshold", p.threshold())
                 .append("isAnomaly", p.isAnomaly())
                 .append("modelChecksum", p.modelChecksum())
+                .append("modelVersion", p.modelVersion())
                 .append("mode", p.mode())
                 .append("clinicalAlert", p.clinicalAlert())
                 .append("createdAt", Date.from(p.createdAt()));
@@ -138,6 +139,7 @@ public class MlPredictionRepository implements PredictionStore {
                 threshold == null ? null : threshold.doubleValue(),
                 d.getBoolean("isAnomaly"),
                 d.getString("modelChecksum"),
+                d.getString("modelVersion"),
                 d.getString("mode"),
                 d.getBoolean("clinicalAlert"),
                 ((Date) d.get("createdAt")).toInstant());
