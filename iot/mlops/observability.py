@@ -1,9 +1,9 @@
-
 """Bounded process metrics for the private SmartCare network."""
 
-from collections import defaultdict
-from math import isfinite, log
 import os
+from collections import defaultdict
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from math import isfinite, log
 from pathlib import Path
 from threading import Lock
 
@@ -14,9 +14,37 @@ def rss_bytes():
     if os.name != "posix":
         return float("NaN")
     try:
-        return int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        return int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf(
+            "SC_PAGE_SIZE"
+        )
     except (OSError, ValueError, IndexError):
         return float("NaN")
+
+
+def metrics_server(metrics, host, port, rss_metric):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/metrics":
+                self.send_error(404)
+                return
+            metrics.set(rss_metric, rss_bytes())
+            body = metrics.render().encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    class Server(HTTPServer):
+        def get_request(self):
+            connection, address = super().get_request()
+            connection.settimeout(2)
+            return connection, address
+
+    return Server((host, port), Handler)
 
 
 class Metrics:
@@ -38,7 +66,9 @@ class Metrics:
         if not isfinite(value):
             return
         with self.lock:
-            buckets = self.histograms.setdefault(name, [bounds, [0] * (len(bounds) + 1), 0.0])
+            buckets = self.histograms.setdefault(
+                name, [bounds, [0] * (len(bounds) + 1), 0.0]
+            )
             for index, bound in enumerate(bounds):
                 if value <= bound:
                     buckets[1][index] += 1
@@ -51,7 +81,12 @@ class Metrics:
             for values, kind in ((self.counters, "counter"), (self.gauges, "gauge")):
                 for name, value in sorted(values.items()):
                     rendered = value if isfinite(value) else "NaN"
-                    lines.extend([f"# TYPE smartcare_{name} {kind}", f"smartcare_{name} {rendered}"])
+                    lines.extend(
+                        [
+                            f"# TYPE smartcare_{name} {kind}",
+                            f"smartcare_{name} {rendered}",
+                        ]
+                    )
             for name, (bounds, counts, total) in sorted(self.histograms.items()):
                 prefix = f"smartcare_{name}"
                 lines.append(f"# TYPE {prefix} histogram")
@@ -62,10 +97,16 @@ class Metrics:
 
 
 def population_stability(reference, observed, alpha=0.5):
-    ref_total, obs_total = sum(reference) + alpha * len(reference), sum(observed) + alpha * len(observed)
+    ref_total, obs_total = (
+        sum(reference) + alpha * len(reference),
+        sum(observed) + alpha * len(observed),
+    )
     ref = [(count + alpha) / ref_total for count in reference]
     obs = [(count + alpha) / obs_total for count in observed]
-    return sum((actual - expected) * log(actual / expected) for expected, actual in zip(ref, obs, strict=True))
+    return sum(
+        (actual - expected) * log(actual / expected)
+        for expected, actual in zip(ref, obs, strict=True)
+    )
 
 
 class DriftMonitor:
@@ -73,7 +114,9 @@ class DriftMonitor:
         self.metrics = metrics
         self.minimum_samples = minimum_samples
         self.reference = reference
-        self.observed = {key: [0] * len(spec["counts"]) for key, spec in reference.items()}
+        self.observed = {
+            key: [0] * len(spec["counts"]) for key, spec in reference.items()
+        }
         self.lock = Lock()
         self.count = 0
         self.metrics.set("ml_drift_reference_available", int(bool(reference)))
