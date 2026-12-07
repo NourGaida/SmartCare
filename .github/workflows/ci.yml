@@ -220,6 +220,9 @@ jobs:
           for f in deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/push/*.sh; do bash -n "$f"; done
           shellcheck --severity=error deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/push/*.sh
 
+      - name: Test Certbot hook construction and keystore restoration
+        run: bash deploy/tests/certificate-hook.sh
+
       - name: Every pinned image tag exists (no "latest")
         run: |
           set -euo pipefail
