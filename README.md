@@ -48,7 +48,7 @@ The backend is split into two independently deployed WARs over one shared librar
 | --- | --- |
 | Patient | [Patient portal](frontends/frontoffice/README.md) for registration, own readings and history, sensor status and own rule alerts. |
 | Professional | [Supervision portal](frontends/backoffice/README.md) for assigned patients, their readings and alerts, acknowledgement, and sensor simulation. |
-| Administrator | [Supervision portal](frontends/backoffice/README.md) with an administrative workspace for accounts, assignments, devices and model status. The connected clinical routes require a patient or assigned professional. Administrative data and model status still need backend integration. |
+| Administrator | [Supervision portal](frontends/backoffice/README.md) with an administrative workspace for accounts, assignments and devices. Administrative data outside the connected care routes still needs backend integration. |
 
 **Design principles:** backend-owned identity, device ownership and persistence; identity (IAM) deployed separately from the application API; MQTT QoS 1 with application-level deduplication; separation of validation from anomaly detection; asynchronous ML so ingestion never blocks on inference, and ML that can never raise a clinical alert; browser access through backend APIs rather than direct MQTT.
 
@@ -56,7 +56,7 @@ The backend is split into two independently deployed WARs over one shared librar
 
 ### Services at runtime
 
-The production stack is defined in [`deploy/docker-compose.yml`](deploy/docker-compose.yml). WildFly is the only public service. MongoDB and Mosquitto stay on the private Compose network. The two ML services run only with the `ml` Compose profile.
+The production stack uses independent Edge/API and IAM WildFly JVMs. Undertow and Elytron serve native HTTPS at `smartcare-health.me`. MongoDB, Mosquitto, management and IAM introspection use private interfaces. The production handover records Let's Encrypt, SSL Labs A+, DNSSEC, CAA and HSTS for the deployed baseline. Experimental ML uses an optional Compose profile. [Deployment runbook](deploy/README.md)
 
 ```mermaid
 flowchart LR
@@ -65,9 +65,9 @@ flowchart LR
     Hardware["ESP32 + MAX30102 (planned)"]
 
     subgraph Host["Compose host"]
-        subgraph WildFly["WildFly 42 · Java 25 · ports 80 and 443"]
-            API["api-1.0.war · /smartcare<br/>PWAs, care API, MQTT ingestion"]
-            IAM["iam-1.0.war · /iam<br/>sign-in and sessions"]
+        subgraph WildFly["Two WildFly 42.0.1 JVMs · JDK 25"]
+            API["Edge/API JVM · public HTTPS<br/>api-1.0.war · PWAs, care, MQTT"]
+            IAM["IAM JVM · private network<br/>iam-1.0.war · sign-in and sessions"]
             API -->|"session introspection<br/>with service token"| IAM
         end
         MQ[("Mosquitto<br/>per-identity ACL")]
@@ -92,7 +92,7 @@ flowchart LR
     Consumer -.->|"ml/predictions"| MQ
 ```
 
-**Data path:** `Simulator → Mosquitto → api-1.0.war (validation, owner resolution, deduplication) → MongoDB`. After each insert the API republishes the reading for the rule detector and the shadow ML consumer, and stores the alerts and predictions they send back. The portals sign in through `iam-1.0.war`; `api-1.0.war` checks every session with IAM before serving data. The former Node-RED validation gateway is retired; its flow is archived in [`docs/archive/node-red-gateway/`](docs/archive/node-red-gateway/).
+The API validates each simulator message, resolves the stored owner and deduplicates the MongoDB write. The integration release records pending publication with the measurement insert and clears the marker after MQTT acknowledgement. Independent rule and shadow ML consumers publish their results for storage. The edge forwards sign-in to IAM and verifies sessions before serving private data. [Retired Node-RED flow](docs/archive/node-red-gateway/)
 
 ### From code to deployment
 
@@ -102,7 +102,7 @@ flowchart LR
     CI --> Bundle["Release bundle smartcare-release-SHA<br/>core-1.0.jar, api-1.0.war, iam-1.0.war,<br/>release.json, SHA256SUMS"]
     Bundle --> Smoke["release-smoke: full stack, patient flow,<br/>HTTPS checks, rollback of a broken release"]
     Bundle --> CD["CD after CI on main: verify the bundle,<br/>deploy both WARs, roll back the pair on failure"]
-    CD -.-> Host["Production host (not yet verified)"]
+    CD -.-> Host["Production host after approval"]
 ```
 
 CI builds the three artifacts once and uploads them as one bundle. CD ([`deploy.yml`](.github/workflows/deploy.yml)) deploys that exact bundle with [`deploy/scripts/deploy-release.sh`](deploy/scripts/deploy-release.sh); it never rebuilds. [CI workflow](.github/workflows/ci.yml) · [Production stack](deploy/)
@@ -120,10 +120,10 @@ CI builds the three artifacts once and uploads them as one bundle. CD ([`deploy.
 | Care routes: readings, alerts, devices, assignments, simulations | **Implemented in `api-1.0.war`** | [`docs/api/contract.md`](docs/api/contract.md) |
 | Rule-based duration detector and rule alerts | **Implemented**; the API verifies events and stores alerts | [`iot/detection/`](iot/detection/) |
 | Synthetic and BIDMC datasets, Isolation Forest, MLflow | **Implemented; offline evaluation recorded** | [`iot/mlops/`](iot/mlops/) |
-| Shadow ML scoring and stored predictions | **Implemented, experimental**; read API for patients | [`iot/mlops/api/`](iot/mlops/api/) · [`MyPredictionsResource`](middleware/api/src/main/java/com/smartcare/api/MyPredictionsResource.java) |
-| Patient and supervision PWAs | **Server-backed sign-in and care data**; predictions not yet displayed | [`frontends/`](frontends/) |
+| Shadow ML scoring and stored predictions | **Experimental**; own history for patients and assigned history for professionals | [`iot/mlops/api/`](iot/mlops/api/) · [`MyPredictionsResource`](middleware/api/src/main/java/com/smartcare/api/MyPredictionsResource.java) |
+| Patient and supervision PWAs | Server-backed care data, experimental prediction history and model status | [`frontends/`](frontends/) |
 | Release bundle CI, release smoke and bundle-based CD | **Configured** | [`.github/workflows/`](.github/workflows/) |
-| WildFly-native HTTPS on the production host | **Configured, not yet verified on the host** | [`deploy/wildfly/`](deploy/wildfly/) |
+| WildFly-native HTTPS on the production host | **Deployed baseline**; integration release pending | [`deploy/README.md`](deploy/README.md) |
 | ESP32/MAX30102 acquisition | **Planned** | Hardware scope |
 
 The detailed, evidence-backed tracker is [`docs/implementation-status.md`](docs/implementation-status.md).
@@ -267,9 +267,9 @@ The repository includes synthetic experiments and a separate BIDMC pipeline with
 
 ### Shadow scoring and stored predictions
 
-With the `ml` Compose profile, the MQTT consumer reads `smartcare/v1/persisted/+`, groups readings into five-reading windows per device, boot and assignment, and calls FastAPI `POST /predict`. FastAPI always returns `mode: "shadow"` and `clinicalAlert: false`, and can refuse to serve a model whose SHA-256 does not match `SMARTCARE_MODEL_SHA256`. The consumer publishes each result on `smartcare/v1/ml/predictions`; `api-1.0.war` stores it in `ml_predictions` and serves a patient's own predictions at `GET /smartcare/api/me/predictions`. Predictions never create alerts, and the rule detector runs independently of the ML services. [Consumer](iot/mlops/api/mqtt_inference.py) · [FastAPI](iot/mlops/api/main.py)
+With the `ml` Compose profile, the worker groups stored readings into five-reading windows by device, boot and assignment and calls the private `POST /predict`. The loader verifies the approved version and checksum before scoring. The MQTT output is restricted to `smartcare/v1/ml/predictions`, which the API stores in `ml_predictions` for authorized portal history. The rule detector owns alerts and runs independently. [Consumer](iot/mlops/api/mqtt_inference.py) · [FastAPI](iot/mlops/api/main.py)
 
-**Next ML priorities:** display experimental predictions in the portals with clear labelling, harden the consumer (bounded queues, retries, reconnection) and add metrics, version datasets and models with manifests and a registry, compare against the duration detector, add drift monitoring, and validate on more realistic data.
+[Dataset and model workflows](docs/iot/mlops.md) · [Measured results and remaining production gates](docs/mlops-release-report.md)
 
 ## Repository layout
 
@@ -363,7 +363,7 @@ The simulator guide lists the remaining scenarios and their expected output. [Si
 mvn -f middleware/pom.xml clean package
 ```
 
-This produces `middleware/core/target/core-1.0.jar`, `middleware/iam/target/iam-1.0.war` and `middleware/api/target/api-1.0.war`. Deploy both WARs to the same WildFly with the same `SMARTCARE_SERVICE_TOKEN` in its environment; [`start-local-care.ps1`](scripts/start-local-care.ps1) does this locally and [`deploy-release.sh`](deploy/scripts/deploy-release.sh) on the production host. With the connected profile, check <http://localhost:8085/smartcare/api/health>, `/smartcare/api/health/database`, `/smartcare/api/health/ingestion` and <http://localhost:8085/iam/api/health/ready>. [Middleware guide](middleware/README.md)
+This builds the core JAR and both WARs. The Windows connected profile uses one local WildFly. Production runs independent JVMs with per-JVM credentials and token files. [Local middleware guide](middleware/README.md) · [Production release procedure](deploy/README.md)
 
 ### 4. Production stack
 
@@ -375,18 +375,15 @@ CD is switched off until the server is ready: the deploy job runs only when the 
 
 ### 5. Reproduce the offline ML pipeline
 
-The inference and test dependencies are pinned in [`iot/mlops/requirements-test.txt`](iot/mlops/requirements-test.txt). Training also needs MLflow, which is not pinned yet. Then run:
+Install the pinned training requirements and prepare a checksummed dataset before running the experiment harness.
 
-```powershell
-python iot/mlops/src/generate_dataset.py
-python iot/mlops/src/preprocess.py
-# In another terminal, start MLflow tracking:
-python -m mlflow server --backend-store-uri sqlite:///mlflow.db --host 127.0.0.1 --port 5000
-# With MLflow running:
-python iot/mlops/src/train.py
+```bash
+python -m pip install -r iot/mlops/requirements-train.txt
+python -m iot.mlops.data_pipeline --config iot/mlops/config/synthetic.json --output iot/mlops/work/synthetic
+python -m iot.mlops.experiment --dataset iot/mlops/work/synthetic --output iot/mlops/work/experiment
 ```
 
-MLflow UI: <http://127.0.0.1:5000>. The model training script expects this tracking endpoint; do not run it without the server unless you change the tracking configuration.
+See the MLOps operations guide for BIDMC, local and remote MLflow, model approval, private monitoring and rollback. [MLOps operations](docs/iot/mlops.md)
 
 ## Backend API
 
@@ -400,6 +397,8 @@ The full contract, with roles and error formats, is in [`docs/api/contract.md`](
 | `GET` | `/admin/ingestion` | Ingestion counters and audit write failures, role `ADMIN` |
 | `GET` | `/me/measurements`, `/me/alerts`, `/me/devices`, `/me/latest-simulation` | Patient data scoped to the session |
 | `GET` | `/me/predictions` | The patient's own experimental shadow predictions |
+| `GET` | `/patients/{patientId}/predictions` | Experimental predictions for a professional's assigned patient |
+| `GET` | `/ml/model-status` | Authenticated model availability and serving version |
 | `GET` | `/patients`, `/patients/{patientId}/measurements`, `/patients/{patientId}/alerts`, `/patients/{patientId}/latest-simulation` | Professional access, scoped to assigned patients |
 | `POST` | `/patients/{patientId}/alerts/{alertId}/acknowledgements` | Acknowledge an alert |
 | `POST`, `GET` | `/patients/{patientId}/simulations`, `/patients/{patientId}/simulations/{id}` | Start and follow a sensor simulation |
@@ -472,9 +471,7 @@ The release bundle `smartcare-release-<sha>` contains `core-1.0.jar`, `api-1.0.w
 
 **Local profiles:** the development brokers in `iot/broker/` accept anonymous connections and bind to `127.0.0.1` only. The local HTTPS profile is described in the [HTTPS guide](docs/https-pwa/README.md).
 
-**Current limitations:** hardware acquisition is pending; experimental predictions are not shown in the portals; the first production deployment and its trusted TLS certificate are not yet verified; the synthetic ML evaluation is for engineering use only.
-
-**Priority roadmap:** (1) verify the first production deployment and its trusted TLS certificate, (2) validate ESP32/MAX30102 acquisition over an authenticated TLS MQTT listener, (3) display experimental predictions in the portals with clear labelling, (4) harden the ML consumer and add metrics, (5) version datasets and models with manifests and a registry, (6) add backups, monitoring and drift checks.
+Hardware acquisition and datasets with adjudicated anomaly outcomes remain pending. The deployment runbook tracks performance and approval gates for experimental ML activation. [Release report](docs/mlops-release-report.md)
 
 ## Team and attribution
 

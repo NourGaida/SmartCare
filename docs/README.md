@@ -76,6 +76,8 @@ The PWAs call the IAM and API WARs; the HTTP contract is in [`api/contract.md`](
 - [API proposal](frontend/api-proposal.md)
 - [Access verification](frontend/access-verification.md)
 - [Implementation status](implementation-status.md)
+- [MLOps operations](iot/mlops.md)
+- [MLOps integration and release evidence](mlops-release-report.md)
 - [Evidence](evidence/)
 
 Historical task prompts are kept verbatim in [`prompts/`](prompts/). They describe the state of the repository at the time they were executed. Rules for coding agents working in this repository are in the root [`CLAUDE.md`](../CLAUDE.md).
