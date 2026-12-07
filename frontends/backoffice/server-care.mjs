@@ -2,6 +2,7 @@ import { createCareApi } from '../shared/care-api.mjs';
 import { careState, connectedAlertBoard, measurementCharts, panelMarkup } from '../shared/connected-views.mjs';
 import { mountConnectivity } from '../shared/connectivity.mjs';
 import { pollCare } from '../shared/poll-care.mjs';
+import { mountPredictions } from '../shared/predictions.mjs';
 import { escapeHTML as h, formatTime, saveBlob } from '../shared/ui.mjs';
 import { normalizeMeasurements } from '../frontoffice/measurements-adapter.mjs';
 import { readingsTable } from './views.mjs';
@@ -119,9 +120,13 @@ export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpir
       view.innerHTML = '<div class="care-actions"><a class="button button-outline" href="#patients">Back to assigned patients</a>' +
         '<button class="button button-outline" data-care-retry>Refresh</button></div><div class="stack">' +
         '<div id="patient-live-alerts" aria-live="polite"></div><div id="patient-live-scenario"></div>' +
-        '<div id="patient-readings">' + readingsPanel() + '</div></div>';
+        '<div id="patient-readings">' + readingsPanel() + '</div><div id="patient-predictions"></div></div>';
       watchPatient(patient.id, current, {
         alertsView: $('#patient-live-alerts'), scenarioView: $('#patient-live-scenario'), acknowledge: true
+      });
+      mountPredictions($('#patient-predictions'), {
+        api, load: (signal, params) => api.patientPredictions(patient.id, signal, params),
+        signal: current.signal, onSessionExpired
       });
     } catch (error) {
       onError(error, current);

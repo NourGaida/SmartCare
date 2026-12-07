@@ -37,6 +37,7 @@ services:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       PUSH_ENDPOINT_ALLOWLIST: ${PUSH_ENDPOINT_ALLOWLIST:-}
       MONGODB_URI: mongodb://smartcare-app:${MONGO_APP_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
+      SMARTCARE_ML_STATUS_URL: http://smartcare-ml-api:8001/model-info
       MONGODB_DATABASE: smartcare
       MQTT_BROKER_URL: tcp://smartcare-mosquitto:1883
       MQTT_CLIENT_ID: smartcare-api
@@ -133,8 +134,18 @@ services:
     container_name: smartcare-ml-api
     working_dir: /app
     command: ["python", "-m", "uvicorn", "iot.mlops.api.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     networks: [backend]
     mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
 
   ml-consumer:
     <<: *restart
@@ -148,6 +159,7 @@ services:
       MQTT_USERNAME: smartcare-ml
       MQTT_PASSWORD: ${MQTT_ML_PASSWORD:?}
       SMARTCARE_ML_API_URL: http://smartcare-ml-api:8001/predict
+      SMARTCARE_ML_METRICS_HOST: 0.0.0.0
     depends_on: [mosquitto, ml-api]
     networks: [backend]
     mem_limit: 256m
