@@ -695,3 +695,14 @@ Both WARs write to the `audit_events` collection, insert only, each through its 
 - One request writes one event. The request ID links it to the response header and the log lines.
 - Failure policy: a state change (acknowledgement, simulation start, signup, successful login, logout) writes its event first; if that write fails, the answer is `503 audit_unavailable` and nothing changes. A read or a refusal answers as usual when its event cannot be written. The failure is logged as a WARNING and, for the API, counted in `auditWriteFailures` of `/api/admin/ingestion`.
 - Retention: not decided; left to the team (ADR-0015).
+# Experimental ML routes
+
+These paths are relative to `/smartcare/api`. Each response uses `Cache-Control: no-store`.
+
+| Route | Access | Result |
+| --- | --- | --- |
+| `GET /me/predictions` | Patient session | The caller's own prediction history. |
+| `GET /patients/{patientId}/predictions` | Professional currently assigned to that patient | The patient's prediction history. Assignment is checked server-side and audited. |
+| `GET /ml/model-status` | Active IAM session | `available`, `experimental` and, when ready, `modelVersion`. The private inference endpoint uses a bounded timeout and a ten-second cache. |
+
+History accepts bounded `from`, `to`, `limit` and `cursor` parameters. Rows include the window timestamps, score, threshold, experimental flag and nullable model version/checksum. Predictions always carry `clinicalAlert: false`.

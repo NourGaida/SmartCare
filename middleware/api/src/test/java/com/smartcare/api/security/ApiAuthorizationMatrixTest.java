@@ -11,6 +11,7 @@ import com.smartcare.api.DatabaseHealthSource;
 import com.smartcare.api.HealthSource;
 import com.smartcare.api.IngestionHealthSource;
 import com.smartcare.api.MyPredictionsResource;
+import com.smartcare.api.ModelStatus;
 import com.smartcare.api.PatientMeasurementsResource;
 import com.smartcare.api.SimulationService;
 import com.smartcare.api.audit.AuditTrail;
@@ -124,6 +125,13 @@ class ApiAuthorizationMatrixTest {
         for (Route route : ApiAuthorizationMatrix.ROUTES) {
             switch (route.access()) {
                 case PUBLIC -> expect(route, "anonymous", ANONYMOUS, route.target().apply(A), route.ok(), null, both());
+                case AUTHENTICATED -> {
+                    Call target = route.target().apply(A);
+                    unauthenticated(route, target);
+                    for (Caller caller : List.of(PATIENT_A, PRO_P, ADMIN)) {
+                        expect(route, caller.label(), caller, target, route.ok(), "experimental", both());
+                    }
+                }
                 case PATIENT_SELF -> patientSelf(route);
                 case PROFESSIONAL_LIST -> professionalList(route);
                 case ASSIGNED -> assigned(route);
@@ -378,7 +386,8 @@ class ApiAuthorizationMatrixTest {
                 new AdminIngestionResource(new IngestionCounters(), trail),
                 new CareResource(new CareRepository(database), measurements, new AlertRepository(database), simulations, trail),
                 new PatientMeasurementsResource(measurements),
-                new MyPredictionsResource(new DeviceOwnershipRepository(provider), predictions));
+                new MyPredictionsResource(new DeviceOwnershipRepository(provider), predictions,
+                        new CareRepository(database), new ModelStatus()));
     }
 
     private void user(String userId, String name, String role, Instant at) {

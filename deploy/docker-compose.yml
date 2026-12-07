@@ -45,6 +45,7 @@ services:
       SMARTCARE_SESSION_SECURE: "true"
       SMARTCARE_IAM_HOST: wildfly-iam
       SMARTCARE_IAM_URL: http://wildfly-iam:8081/iam/api/
+      SMARTCARE_ML_STATUS_URL: http://smartcare-ml-api:8001/model-info
       # 0 = off (default): every request is checked with IAM, so a logout takes effect at once.
       # Do not enable in production without approval (ADR-0017, decision D10).
       SMARTCARE_INTROSPECTION_CACHE_TTL_SECONDS: ${SMARTCARE_INTROSPECTION_CACHE_TTL_SECONDS:-0}
@@ -84,8 +85,8 @@ services:
       timeout: 5s
       retries: 8
       start_period: 90s
-    # edge: published ports; iam: the IAM JVM; data: MongoDB; mqtt: the broker.
-    networks: [edge, iam, data, mqtt]
+    # edge: published ports; iam: IAM JVM; data: MongoDB; mqtt: broker; ml: private status.
+    networks: [edge, iam, data, mqtt, ml]
     mem_limit: 896m
 
   wildfly-iam:
@@ -203,8 +204,18 @@ services:
     container_name: smartcare-ml-api
     working_dir: /app
     command: ["python", "-m", "uvicorn", "iot.mlops.api.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     networks: [ml]
     mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
 
   ml-consumer:
     <<: *restart
@@ -218,6 +229,7 @@ services:
       MQTT_USERNAME: smartcare-ml
       MQTT_PASSWORD: ${MQTT_ML_PASSWORD:?}
       SMARTCARE_ML_API_URL: http://smartcare-ml-api:8001/predict
+      SMARTCARE_ML_METRICS_HOST: 0.0.0.0
     depends_on: [mosquitto, ml-api]
     networks: [mqtt, ml]
     mem_limit: 256m

@@ -5,6 +5,7 @@ import { createCareApi } from '../shared/care-api.mjs';
 import { careState, connectedAlertBoard, panelMarkup } from '../shared/connected-views.mjs';
 import { scenarioResult } from '../shared/scenario-view.mjs';
 import { pollCare } from '../shared/poll-care.mjs';
+import { mountPredictions } from '../shared/predictions.mjs';
 import { escapeHTML as h } from '../shared/ui.mjs';
 
 // The shared portal owns login/logout and the cookie session. This mount only owns the patient view.
@@ -56,9 +57,12 @@ export function mountServerHistory({ session, apiBaseUrl, onSignOut, onSessionEx
 
   function watchDashboard(target, current) {
     target.innerHTML = '<div data-dashboard-alerts aria-live="polite"></div>' +
-      '<div data-dashboard-scenario>' + careState('Chargement…') + '</div>';
+      '<div data-dashboard-scenario>' + careState('Chargement…') + '</div><div data-dashboard-predictions></div>';
     const alertsView = target.querySelector('[data-dashboard-alerts]');
     const scenarioView = target.querySelector('[data-dashboard-scenario]');
+    mountPredictions(target.querySelector('[data-dashboard-predictions]'), {
+      api, load: api.myPredictions, signal: current.signal, onSessionExpired
+    });
     let lastAlerts, lastScenario;
     pollCare(current.signal, signal => Promise.all([api.myAlertBoard(signal), api.myLatestSimulation(signal)]),
       ([board, run]) => {

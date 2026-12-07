@@ -39,3 +39,7 @@ input:focus-visible,textarea:focus-visible{outline:3px solid #52c2c7;outline-off
 }
 @media(max-width:390px){.quality-bars{display:none}}
 @media(max-width:700px){.mobile-exit{display:inline-flex}.topbar-actions{gap:9px}.topbar-actions .mobile-exit{font-size:10px;min-height:36px;padding:7px 10px}.welcome-card{width:100%;padding:28px}.welcome-card h1{font-size:28px}}
+.prediction-table { overflow-x: auto; }
+.prediction-table caption { text-align: left; padding-block: .75rem; }
+.prediction-table th, .prediction-table td { padding: .5rem; text-align: left; }
+.prediction-table meter { inline-size: 4rem; vertical-align: middle; }
