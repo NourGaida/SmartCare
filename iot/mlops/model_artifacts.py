@@ -70,16 +70,23 @@ def verified_bytes(path, checksum, limit):
 
 
 def validate_estimator(pipeline, algorithm):
-    if type(pipeline) is not Pipeline or [name for name, _ in pipeline.steps] != ["scaler", "model"]:
+    if type(pipeline) is not Pipeline or [name for name, _ in pipeline.steps] != [
+        "scaler",
+        "model",
+    ]:
         raise ValueError("Unexpected model pipeline")
-    if type(pipeline[0]) is not StandardScaler or type(pipeline[1]) is not ESTIMATORS.get(algorithm):
+    if type(pipeline[0]) is not StandardScaler or type(
+        pipeline[1]
+    ) is not ESTIMATORS.get(algorithm):
         raise ValueError("Unexpected model estimator")
     if list(pipeline.feature_names_in_) != FEATURE_COLUMNS:
         raise ValueError("Unexpected model feature order")
 
 
 def verify_contract(model):
-    canonical = pd.DataFrame([[74, 1, 72, 76, 2, 98, 1, 97, 99, 0]], columns=FEATURE_COLUMNS)
+    canonical = pd.DataFrame(
+        [[74, 1, 72, 76, 2, 98, 1, 97, 99, 0]], columns=FEATURE_COLUMNS
+    )
     scores = model.scores(canonical)
     if scores.shape != (1,) or not math.isfinite(scores[0]):
         raise ValueError("Model inference contract failed")
@@ -87,23 +94,39 @@ def verify_contract(model):
 
 def load_release(directory, manifest_checksum, version):
     directory = Path(directory)
-    manifest = json.loads(verified_bytes(directory / MANIFEST, manifest_checksum, MANIFEST_LIMIT))
-    if (manifest["model_name"] != MODEL_NAME or not version or not re.fullmatch(r"[a-z0-9_-]{1,96}", version)
-            or manifest["model_version"] != version or
-            manifest["feature_schema_version"] != FEATURE_SCHEMA_VERSION or manifest["features"] != FEATURE_COLUMNS or
-            manifest["window_size"] != WINDOW_SIZE or manifest["algorithm"] not in ESTIMATORS or
-            manifest["sklearn_version"] != sklearn_version or not math.isfinite(manifest["threshold"])):
+    manifest = json.loads(
+        verified_bytes(directory / MANIFEST, manifest_checksum, MANIFEST_LIMIT)
+    )
+    if (
+        manifest["model_name"] != MODEL_NAME
+        or not version
+        or not re.fullmatch(r"[a-z0-9_-]{1,96}", version)
+        or manifest["model_version"] != version
+        or manifest["feature_schema_version"] != FEATURE_SCHEMA_VERSION
+        or manifest["features"] != FEATURE_COLUMNS
+        or manifest["window_size"] != WINDOW_SIZE
+        or manifest["algorithm"] not in ESTIMATORS
+        or manifest["sklearn_version"] != sklearn_version
+        or not math.isfinite(manifest["threshold"])
+    ):
         raise ValueError("Incompatible or unpinned model manifest")
     reference = manifest.get("reference", {})
     if reference and set(reference) != {*FEATURE_COLUMNS, "score"}:
         raise ValueError("Invalid drift reference schema")
     for distribution in reference.values():
         edges, counts = distribution["edges"], distribution["counts"]
-        if (len(edges) > 20 or sorted(set(edges)) != edges or not all(map(math.isfinite, edges)) or
-                len(counts) != len(edges) + 1 or any(type(count) is not int or count < 0 for count in counts)
-                or sum(counts) == 0):
+        if (
+            len(edges) > 20
+            or sorted(set(edges)) != edges
+            or not all(map(math.isfinite, edges))
+            or len(counts) != len(edges) + 1
+            or any(type(count) is not int or count < 0 for count in counts)
+            or sum(counts) == 0
+        ):
             raise ValueError("Invalid drift reference distribution")
-    artifact = verified_bytes(directory / ARTIFACT, manifest["artifact_sha256"], ARTIFACT_LIMIT)
+    artifact = verified_bytes(
+        directory / ARTIFACT, manifest["artifact_sha256"], ARTIFACT_LIMIT
+    )
     if set(skops.io.get_untrusted_types(data=artifact)) - TRUSTED_TYPES:
         raise ValueError("Model contains types outside the serving allowlist")
     pipeline = skops.io.loads(artifact, trusted=sorted(TRUSTED_TYPES))
@@ -122,10 +145,13 @@ def load_legacy_model(path=LEGACY_PATH):
     validate_estimator(bundle["pipeline"], "isolation_forest")
     if bundle["features"] != FEATURE_COLUMNS or bundle["window_size"] != WINDOW_SIZE:
         raise ValueError("Legacy model feature contract changed")
-    return Model(bundle["pipeline"], {
-        "algorithm": "isolation_forest",
-        "artifact_sha256": LEGACY_DIGEST,
-        "dataset": "BIDMC",
-        "model_version": f"bidmc-legacy-{LEGACY_DIGEST[:12]}",
-        "threshold": float(bundle["threshold"]),
-    })
+    return Model(
+        bundle["pipeline"],
+        {
+            "algorithm": "isolation_forest",
+            "artifact_sha256": LEGACY_DIGEST,
+            "dataset": "BIDMC",
+            "model_version": f"bidmc-legacy-{LEGACY_DIGEST[:12]}",
+            "threshold": float(bundle["threshold"]),
+        },
+    )
