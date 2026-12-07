@@ -326,11 +326,14 @@ test('the server patient history mount refuses other roles before touching the D
 });
 
 // Minimal DOM boundary for the actual shared login controller, not a browser.
-async function withLoginDocument(run) {
+async function withLoginDocument(run, hash = '') {
   class Element {
     constructor() { this.hidden = false; this.textContent = ''; this.handlers = new Map(); this.firstChild = {}; }
     setAttribute(name, value) { this[name] = value; }
     append() {}
+    before() {}
+    remove() {}
+    removeEventListener(type) { this.handlers.delete(type); }
     focus() {}
     addEventListener(type, callback) { this.handlers.set(type, callback); }
     async emit(type) { await this.handlers.get(type)?.({ preventDefault() {} }); }
@@ -349,14 +352,18 @@ async function withLoginDocument(run) {
   const skip = new Element();
   const doc = {
     createElement: () => new Element(),
+    querySelectorAll: () => [],
     querySelector: selector => ({ '.welcome-card': card, '#login-form': form,
       '#login-submit': submit, '.skip-link': skip })[selector]
   };
   const original = { document: globalThis.document, window: globalThis.window, FormData: globalThis.FormData };
   globalThis.document = doc;
-  globalThis.window = { history: { replaceState() {} } };
+  const paths = [];
+  globalThis.window = { location: { hash }, history: { replaceState(_state, _title, path) {
+    paths.push(path); globalThis.window.location.hash = path;
+  } } };
   globalThis.FormData = class { *[Symbol.iterator]() { yield ['email', 'patient@example.test']; yield ['password', 'fictional']; } };
-  try { await run({ card, form, message, heading, submit }); }
+  try { await run({ card, form, message, heading, submit, paths }); }
   finally {
     for (const [key, value] of Object.entries(original)) {
       if (value === undefined) delete globalThis[key]; else globalThis[key] = value;
@@ -439,4 +446,25 @@ test('a restored professional session opens the assigned care workspace', async 
     await controller.ready;
     assert.equal(passed, session);
   });
+});
+
+test('notification alerts destination survives reauthentication, while explicit sign-out clears it', async () => {
+  await withLoginDocument(async ({ form, paths }) => {
+    const session = { userId: 'patient', role: 'patient', csrfToken: 'csrf' };
+    let workspace;
+    const controller = mountServerPortal('frontoffice', {
+      auth: { readSession: async () => session, signIn: async () => session, signOut: async () => {} },
+      loadPatientHistory: async () => ({ mountServerHistory: options => { workspace = options; return { dispose() {} }; } })
+    });
+    await controller.ready;
+    workspace.onSessionExpired('Sign in again.');
+    assert.equal(paths.at(-1), '#login');
+    await form.emit('submit');
+    assert.equal(paths.at(-1), '#alerts');
+    assert.equal(paths.filter(path => path === '#alerts').length, 2);
+    await workspace.onSignOut();
+    assert.equal(paths.at(-1), '#login');
+    await form.emit('submit');
+    assert.equal(paths.filter(path => path === '#alerts').length, 2, 'another session does not inherit an explicit logout destination');
+  }, '#alerts');
 });

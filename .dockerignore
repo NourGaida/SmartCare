@@ -1,0 +1,26 @@
+# Runtime output and local credentials are never image build inputs.
+.git
+.aws
+.agents
+.codex
+.claude
+target
+**/target
+.pytest_cache
+**/.pytest_cache
+**/__pycache__
+**/node_modules
+.venv*
+**/.venv*
+certs
+**/.env
+**/.env.*
+**/smartcare.env
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.pfx
+mlruns
+mlartifacts
+**/mlflow.db*

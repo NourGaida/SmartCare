@@ -43,6 +43,7 @@ export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpir
   function navigation(active) {
     $('#navigation').innerHTML = [
       ['patients', 'Assigned patients'],
+      ['alerts', 'Alerts'],
       ['simulation', 'Simulation des capteurs']
     ].map(([route, label]) => '<a href="#' + route + '"' +
       (active === route ? ' class="active" aria-current="page"' : '') + '>' +
@@ -78,12 +79,20 @@ export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpir
     const current = scope = new AbortController();
     activePatient = null;
     const [route, id] = location.hash.slice(1).split('/');
-    navigation(route === 'simulation' ? 'simulation' : 'patients');
-    title(route === 'simulation' ? 'Simulation des capteurs' : 'Assigned patients',
-      route === 'simulation' ? 'Send sensor test readings through the SmartCare pipeline.' : 'Patients assigned to your account.');
+    navigation(['simulation', 'alerts'].includes(route) ? route : 'patients');
+    title(route === 'alerts' ? 'Your assigned patients’ alerts' : route === 'simulation' ? 'Simulation des capteurs' : 'Assigned patients',
+      route === 'alerts' ? 'Rule alerts for your current assigned patients.' : route === 'simulation' ? 'Send sensor test readings through the SmartCare pipeline.' : 'Patients assigned to your account.');
     view.setAttribute('aria-busy', 'true');
     view.innerHTML = careState('Loading from SmartCare…');
     try {
+      if (route === 'alerts') {
+        let previous;
+        stopUpdates = pollCare(current.signal, signal => loadAssignedAlertBoards(api, signal), boards => {
+          const markup = assignedAlertsView(boards);
+          if (markup !== previous) view.innerHTML = previous = markup;
+        }, error => { previous = undefined; onError(error, current); });
+        return;
+      }
       const patients = await api.assignedPatients(current.signal);
       if (scope !== current) return;
       if (route === 'simulation') {
@@ -309,4 +318,26 @@ export function mountServerCare({ session, apiBaseUrl, onSignOut, onSessionExpir
       $('#toast').textContent = '';
     }
   };
+}
+
+// Reuses the same authenticated, assignment-scoped API as each patient's detail page.
+export async function loadAssignedAlertBoards(api, signal) {
+  const boards = [];
+  for (const patient of await api.assignedPatients(signal)) {
+    signal.throwIfAborted();
+    try { boards.push({ patient, board: await api.patientAlertBoard(patient.id, signal) }); }
+    catch (error) {
+      if (error.status !== 403) throw error; // Assignment can disappear between list and read.
+    }
+  }
+  return boards;
+}
+
+export function assignedAlertsView(boards) {
+  const visible = boards.filter(({ board }) => board.open.length || board.history.length);
+  if (!visible.length) return careState('No rule alerts for your assigned patients.');
+  return '<div class="stack">' + visible.map(({ patient, board }) =>
+    '<section aria-label="' + h(patient.name) + '"><h2>' + h(patient.name) + '</h2>' +
+    '<a class="button button-outline" href="#patient/' + encodeURIComponent(patient.id) + '">View patient and acknowledge alerts</a>' +
+    connectedAlertBoard(board) + '</section>').join('') + '</div>';
 }

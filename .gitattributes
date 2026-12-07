@@ -1,0 +1,4 @@
+# Linux entrypoints and deployment helpers must remain executable across Windows checkouts.
+*.sh text eol=lf
+*.cli text eol=lf
+Dockerfile text eol=lf

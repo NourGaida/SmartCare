@@ -31,6 +31,11 @@ services:
       SMARTCARE_SERVICE_TOKEN: ${SMARTCARE_SERVICE_TOKEN:?}
       SMARTCARE_HSTS: ${SMARTCARE_HSTS:-max-age=300}
       SMARTCARE_SESSION_SECURE: "true"
+      # Optional Web Push: missing either key disables its routes and queue.
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      PUSH_ENDPOINT_ALLOWLIST: ${PUSH_ENDPOINT_ALLOWLIST:-}
       MONGODB_URI: mongodb://smartcare-app:${MONGO_APP_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
       MONGODB_DATABASE: smartcare
       MQTT_BROKER_URL: tcp://smartcare-mosquitto:1883

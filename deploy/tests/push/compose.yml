@@ -1,0 +1,26 @@
+# CI-only overlay. Never include this file in a production Compose invocation.
+services:
+  wildfly:
+    environment:
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/run/push-ci/truststore.p12 -Djavax.net.ssl.trustStorePassword=push-ci-only -Djavax.net.ssl.trustStoreType=PKCS12
+    volumes:
+      - ${PUSH_CI_DIR:?CI temporary fixture directory}/truststore.p12:/run/push-ci/truststore.p12:ro
+    depends_on:
+      push-ci:
+        condition: service_healthy
+  push-ci:
+    image: node:22.17.0-bookworm-slim
+    container_name: smartcare-push-ci
+    command: [node, /test/fake-push.mjs, serve, /fixture]
+    volumes:
+      - ./tests/push/fake-push.mjs:/test/fake-push.mjs:ro
+      - ${PUSH_CI_DIR:?CI temporary fixture directory}:/fixture
+    networks:
+      backend:
+        aliases: [push-ci.smartcare.test]
+    healthcheck:
+      test: [CMD, node, -e, "require('https').get('https://push-ci.smartcare.test/health',{ca:require('fs').readFileSync('/fixture/server.crt')},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    mem_limit: 128m

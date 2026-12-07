@@ -3,6 +3,7 @@ package com.smartcare.api.ingestion;
 import com.smartcare.api.persistence.AlertRepository;
 import com.smartcare.api.persistence.Measurement;
 import com.smartcare.api.persistence.MeasurementRepository;
+import com.smartcare.api.push.AlertPushQueue;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.json.Json;
@@ -24,13 +25,19 @@ public class DetectionEventHandler {
 
     private final MeasurementRepository measurements;
     private final AlertRepository alerts;
+    private final AlertPushQueue push;
 
     protected DetectionEventHandler() { this(null, null); }
 
-    @Inject
     public DetectionEventHandler(MeasurementRepository measurements, AlertRepository alerts) {
+        this(measurements, alerts, id -> false);
+    }
+
+    @Inject
+    public DetectionEventHandler(MeasurementRepository measurements, AlertRepository alerts, AlertPushQueue push) {
         this.measurements = measurements;
         this.alerts = alerts;
+        this.push = push;
     }
 
     public void handle(byte[] payload) {
@@ -42,7 +49,9 @@ public class DetectionEventHandler {
                 .filter(measurement -> measurement.patientId() != null && "good".equals(measurement.quality()))
                 .ifPresent(measurement -> {
                     if (CONFIRMED.equals(event.type())) {
-                        alerts.confirm(event.id(), event.anomaly(), measurement, findStart(event, measurement));
+                        if (alerts.confirm(event.id(), event.anomaly(), measurement, findStart(event, measurement))) {
+                            push.offer(event.id());
+                        }
                     }
                     else alerts.resolve(event.anomaly(), measurement);
                 });

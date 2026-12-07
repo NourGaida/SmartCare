@@ -90,6 +90,11 @@ Configuration is read from environment variables:
 
 ## CDI and tests
 
+The optional [Web Push backend](../docs/decisions/ADR-0016-web-push.md) belongs entirely to the
+API WAR. It uses JDK crypto/HTTP and one WildFly-managed worker, with no new dependencies.
+Missing VAPID keys disable its routes and queue. Configuration and Task 03's collection-grant
+prerequisite are documented in [deploy/README.md](../deploy/README.md).
+
 Each module defines CDI discovery where needed. Jakarta EE annotations register the API resources. The API module's `WEB-INF/web.xml` configures the bundled portals' static files.
 
 Java tests live in the module that owns the code:

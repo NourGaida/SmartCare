@@ -478,6 +478,11 @@ The release bundle `smartcare-release-<sha>` contains `core-1.0.jar`, `api-1.0.w
 
 ## Team and attribution
 
+Optional Task 07B [Web Push](docs/decisions/ADR-0016-web-push.md) includes the API-WAR backend
+and shared PWA notification controls. It is disabled without VAPID keys. Web Push remains
+**UNVERIFIED** until real-device evidence exists; see the [frontend guide](docs/frontend/web-push.md), [API contract](docs/api/contract.md) and
+[deployment integration notes](deploy/README.md).
+
 **SUP'COM · COT · Team 9** — Nour Gaïda · Hadil Karous · Nour Shili.
 
 This project uses third-party libraries and AI-assisted development. The required academic integrity declaration, prompt journal and code provenance are maintained in [`attribution.md`](attribution.md). Contributions should be reviewed and updated each sprint.

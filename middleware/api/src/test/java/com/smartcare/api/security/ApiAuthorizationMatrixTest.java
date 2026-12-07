@@ -13,6 +13,9 @@ import com.smartcare.api.IngestionHealthSource;
 import com.smartcare.api.MyPredictionsResource;
 import com.smartcare.api.PatientMeasurementsResource;
 import com.smartcare.api.SimulationService;
+import com.smartcare.api.push.PushFixtures;
+import com.smartcare.api.push.PushResource;
+import com.smartcare.api.push.PushSubscriptionRepository;
 import com.smartcare.api.audit.AuditTrail;
 import com.smartcare.api.ingestion.IngestionCounters;
 import com.smartcare.api.ownership.AssignmentId;
@@ -123,6 +126,7 @@ class ApiAuthorizationMatrixTest {
         for (Route route : ApiAuthorizationMatrix.ROUTES) {
             switch (route.access()) {
                 case PUBLIC -> expect(route, "anonymous", ANONYMOUS, route.target().apply(A), route.ok(), null, both());
+                case SESSION -> session(route);
                 case PATIENT_SELF -> patientSelf(route);
                 case PROFESSIONAL_LIST -> professionalList(route);
                 case ASSIGNED -> assigned(route);
@@ -182,6 +186,18 @@ class ApiAuthorizationMatrixTest {
         expect(route, "patient B, own data", PATIENT_B, route.target().apply(B), route.ok(), marker(route, B), A.markers());
         expect(route, "patient A, B's identifiers in the query", PATIENT_A, route.target().apply(B), route.ok(),
                 marker(route, A), B.markers());
+    }
+
+    private void session(Route route) {
+        Call call = route.target().apply(A);
+        unauthenticated(route, call);
+        for (Caller caller : List.of(PATIENT_A, PATIENT_B, PRO_P, PRO_Q, ADMIN)) {
+            expect(route, caller.label(), caller, call, route.ok(), null, both());
+            if (route.writes()) {
+                expect(route, caller.label() + " missing CSRF", caller, call, null, 403, null, both());
+                expect(route, caller.label() + " wrong CSRF", caller, call, "wrong", 403, null, both());
+            }
+        }
     }
 
     private void professionalList(Route route) {
@@ -374,6 +390,7 @@ class ApiAuthorizationMatrixTest {
                 new DatabaseHealthSource(provider, schema),
                 new IngestionHealthSource(provider, schema, new IngestionCounters()),
                 new AdminIngestionResource(new IngestionCounters(), trail),
+                new PushResource(PushFixtures.config(), new PushSubscriptionRepository(provider, schema), trail),
                 new CareResource(new CareRepository(database), measurements, new AlertRepository(database), simulations, trail),
                 new PatientMeasurementsResource(measurements),
                 new MyPredictionsResource(new DeviceOwnershipRepository(provider), predictions));

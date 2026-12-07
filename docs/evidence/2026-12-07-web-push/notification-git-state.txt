@@ -1,0 +1,32 @@
+﻿git worktree list
+C:/projet cot/SmartCare            a519f0d [feat/web-push]
+C:/projet cot/SmartCare-https-test 5535dca (detached HEAD)
+C:/projet cot/SmartCare-main-docs  8f3607f (detached HEAD)
+
+git status --short
+ M attribution.md
+ M deploy/README.md
+ M deploy/tests/push/fake-push.mjs
+ M deploy/tests/push/fake-push.test.mjs
+ M deploy/tests/push/secret-check.mjs
+ M deploy/wildfly/entrypoint.sh
+ M docs/CHANGELOG.md
+ M docs/evidence/2026-12-07-web-push/README.md
+ M docs/frontend/web-push.md
+ M docs/implementation-status.md
+ M docs/user-manual.md
+ M frontends/backoffice/sw.js
+ M frontends/frontoffice/sw.js
+ M frontends/shared/forms.css
+ M frontends/shared/push.mjs
+ M frontends/tests/push.test.mjs
+?? .dockerignore
+?? .gitattributes
+?? deploy/tests/push/demo.ps1
+?? docs/evidence/2026-12-07-web-push/local-git-state.txt
+?? docs/evidence/2026-12-07-web-push/local-run.md
+?? docs/evidence/2026-12-07-web-push/local-smoke-assertion.json
+?? docs/evidence/2026-12-07-web-push/notification-controls.md
+?? docs/evidence/2026-12-07-web-push/notification-git-state.txt
+?? docs/prompts/2026-12-07-web-push-local-test.md
+?? docs/prompts/2026-12-07-web-push-notification-controls.md

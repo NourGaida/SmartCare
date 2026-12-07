@@ -4,6 +4,7 @@ import com.smartcare.core.persistence.SchemaNotReadyException;
 import com.smartcare.core.audit.AuditCollection;
 import com.smartcare.core.persistence.CollectionNames;
 import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.api.push.PushSubscriptionRepository;
 
 import com.mongodb.MongoCommandException;
 import com.mongodb.client.MongoCollection;
@@ -97,6 +98,9 @@ public class SchemaInitializer {
             ensureCollection(database, DEVICE_OWNERSHIP, deviceOwnershipValidator(), deviceOwnershipIndexes());
             ensureCollection(database, ASSIGNMENTS, assignmentsValidator(), assignmentsIndexes());
             ensureCollection(database, ML_PREDICTIONS, mlPredictionsValidator(), mlPredictionsIndexes());
+            ensureCollection(database, PushSubscriptionRepository.COLLECTION, pushSubscriptionsValidator(), List.of(
+                    new IndexModel(new Document("endpoint", 1), new IndexOptions().unique(true).name("uq_push_endpoint")),
+                    new IndexModel(new Document("userId", 1), new IndexOptions().name("ix_push_user"))));
             ensureIndexes(database.getCollection(ALERTS), ALERTS, alertsIndexes());
             // Both WARs write audit_events (insert only); both make sure it exists (ADR-0015).
             AuditCollection.ensure(database);
@@ -127,6 +131,19 @@ public class SchemaInitializer {
 
     public boolean isReady() {
         return ready.get();
+    }
+
+    private static Document pushSubscriptionsValidator() {
+        return new Document("bsonType", "object")
+                .append("required", List.of("_id", "userId", "endpoint", "p256dh", "auth", "createdAt", "lastSuccessAt", "userAgent"))
+                .append("properties", new Document("_id", new Document("bsonType", "string"))
+                        .append("userId", new Document("bsonType", "string").append("minLength", 1))
+                        .append("endpoint", new Document("bsonType", "string").append("maxLength", 2048))
+                        .append("p256dh", new Document("bsonType", "string").append("maxLength", 87))
+                        .append("auth", new Document("bsonType", "string").append("maxLength", 22))
+                        .append("createdAt", new Document("bsonType", "date"))
+                        .append("lastSuccessAt", new Document("bsonType", List.of("date", "null")))
+                        .append("userAgent", new Document("bsonType", "string").append("maxLength", 160)));
     }
 
     private void ensureCollection(MongoDatabase database, String name, Document schema, List<IndexModel> indexes) {
