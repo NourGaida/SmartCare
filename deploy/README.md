@@ -93,3 +93,7 @@ assertions passed locally with a cached MongoDB 8.3.17 override after Docker Hub
 download pinned 8.0.10. The exact pinned-image run and real-device delivery remain open.
 The separate Windows demo uses normal providers and trusted localhost HTTPS; its scoped
 Alert/Status/Stop commands are in that follow-up. No hosted run was initiated in this session.
+
+## December 7 staging evidence
+
+The recovered branch used a separate IAM JVM. Its validation and release constraints are recorded in the [December 7 report](../docs/mlops-release-report.md).
