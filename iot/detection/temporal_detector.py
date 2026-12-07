@@ -1,5 +1,9 @@
 ﻿from dataclasses import dataclass
-from detector import SmartCareDetector
+
+if __package__:
+    from .detector import SmartCareDetector
+else:
+    from detector import SmartCareDetector
 
 
 @dataclass
