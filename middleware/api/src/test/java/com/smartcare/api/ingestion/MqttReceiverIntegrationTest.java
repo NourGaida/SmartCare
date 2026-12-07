@@ -5,6 +5,7 @@ import com.mongodb.client.MongoDatabase;
 import com.smartcare.api.persistence.IngestionMongoSupport;
 import com.smartcare.api.persistence.Measurement;
 import com.smartcare.api.persistence.MeasurementRepository;
+import com.smartcare.api.persistence.SaveResult;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
@@ -19,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -114,6 +116,38 @@ class MqttReceiverIntegrationTest {
             } finally {
                 mongoClient.close();
             }
+        }
+    }
+
+    @Test
+    void retriesTransientPredictionPersistenceOutsideTheMqttCallback() throws Exception {
+        Assumptions.assumeTrue(brokerReachable(), "Mosquitto test listener is unavailable");
+        IngestionConfig config = new IngestionConfig(true, BROKER_URL, "smartcare/v1/raw/#",
+                "receiver-" + UUID.randomUUID(), null, null, 1, true, Set.of("synced"));
+        IngestionCounters counters = new IngestionCounters();
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicInteger stored = new AtomicInteger();
+        PredictionMessageHandler handler = new PredictionMessageHandler(prediction -> {
+            if (attempts.incrementAndGet() == 1) throw new IllegalStateException("transient store failure");
+            stored.incrementAndGet();
+            return SaveResult.SAVED;
+        });
+        MqttReceiver receiver = new MqttReceiver(config, new MeasurementMessageHandler(m -> SaveResult.SAVED, config),
+                counters, null, handler, new SequenceTracker());
+        MqttClient producer = new MqttClient(BROKER_URL, "predictor-" + UUID.randomUUID(), new MemoryPersistence());
+        try {
+            producer.connect(connectOptions());
+            receiver.start();
+            waitUntil(() -> counters.snapshot().connected(), 10_000L);
+            byte[] prediction = """
+                    {"predictionId":"p1_fixture","deviceId":"fixture","mode":"shadow","anomalyScore":0.15}
+                    """.getBytes(StandardCharsets.UTF_8);
+            producer.publish(PredictionMessageHandler.PREDICTIONS_TOPIC, prediction, 1, false);
+            waitUntil(() -> stored.get() == 1, 10_000L);
+            assertEquals(2, attempts.get());
+        } finally {
+            receiver.stop();
+            closeQuietly(producer);
         }
     }
 
