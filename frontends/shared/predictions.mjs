@@ -10,9 +10,8 @@ function modelIdentity(row) {
   return typeof row.modelChecksum === 'string' && row.modelChecksum ? row.modelChecksum.slice(0, 12) : 'Unknown version';
 }
 
-function formatWindow(value) {
-  const date = new Date(value * 1000);
-  return Number.isFinite(value) && Number.isFinite(date.valueOf())
+function formatTimestamp(date) {
+  return Number.isFinite(date.valueOf())
     ? '<time datetime="' + date.toISOString() + '">' + h(dateFormat.format(date)) + '</time>'
     : 'Unavailable';
 }
@@ -25,7 +24,7 @@ export function predictionRows(rows) {
   const min = Math.min(0, ...chartRows.map(row => row.anomalyScore));
   const max = Math.max(min + 1e-9, ...chartRows.map(row => row.anomalyScore));
   return '<div class="prediction-table"><table><caption>Experimental scores. Score bars use the range for ' +
-    h(chartVersion) + ' on this page.</caption><thead><tr><th scope="col">Window end</th><th scope="col">Score</th>' +
+    h(chartVersion) + ' on this page.</caption><thead><tr><th scope="col">Window end</th><th scope="col">Scored at</th><th scope="col">Score</th>' +
     '<th scope="col">Threshold</th><th scope="col">Model</th><th scope="col">Window quality</th></tr></thead><tbody>' +
     valid.map(row => {
       const version = modelIdentity(row);
@@ -33,7 +32,10 @@ export function predictionRows(rows) {
       const bar = version === chartVersion
         ? ' <meter min="' + min + '" max="' + max + '" value="' + row.anomalyScore +
           '" aria-hidden="true"></meter>' : '';
-      return '<tr><th scope="row">' + formatWindow(row.windowEnd) + '</th><td>' + h(score) + bar +
+      const windowEnd = Number.isFinite(row.windowEnd) ? new Date(row.windowEnd * 1000) : new Date(NaN);
+      const scoredAt = typeof row.createdAt === 'string' ? new Date(row.createdAt) : new Date(NaN);
+      return '<tr><th scope="row">' + formatTimestamp(windowEnd) + '</th><td>' +
+        formatTimestamp(scoredAt) + '</td><td>' + h(score) + bar +
         '</td><td>' + h(Number.isFinite(row.threshold) ? scoreFormat.format(row.threshold) : 'Unavailable') +
         (row.isAnomaly === true ? ' · Flagged' : '') +
         '</td><td>' + h(version) + '</td><td>Usable signals</td></tr>';
