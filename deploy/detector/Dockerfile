@@ -1,6 +1,6 @@
 # Python workers: the rule detector (default command), the ML shadow API and consumer,
 # and the MQTT simulator for demos. Build from the repository root.
-ARG PYTHON_IMAGE=python:3.13.5-slim-bookworm
+ARG PYTHON_IMAGE=python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
 FROM ${PYTHON_IMAGE}
 
 ARG WITH_ML=false
