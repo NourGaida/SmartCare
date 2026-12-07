@@ -1,0 +1,16 @@
+.git
+.tooling
+.smartcare-integration
+.venv*
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/target
+**/.env
+**/.env.*
+certs/
+iot/mlops/data/
+iot/mlops/work/
+mlartifacts/
+mlruns/
+mlflow.db*

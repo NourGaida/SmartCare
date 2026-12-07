@@ -1,0 +1,2 @@
+*.sh text eol=lf
+*.cli text eol=lf
