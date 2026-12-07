@@ -204,6 +204,264 @@ class Element {
   async emit(type) { return this.handlers.get(type)?.({ preventDefault() {} }); }
 }
 
+function mounted(fixture) {
+  const logout = [new Element(), new Element()];
+  const listeners = new Map();
+  const controls = mountPushSwitches(fixture.push, logout, {
+    document: { createElement: () => new Element() },
+    window: { addEventListener: (name, handler) => listeners.set(name, handler), removeEventListener: name => listeners.delete(name) }
+  });
+  return { ...controls, logout, listeners, get parts() { return logout.map(button => button.inserted.children); } };
+}
+
+test('off controls offer Enable notifications; the click requests permission before rendering busy or awaiting I/O', async () => {
+  const fixture = harness();
+  const controls = mounted(fixture); await controls.ready;
+  const [header, sidebar] = controls.parts;
+  for (const [button] of [header, sidebar]) {
+    assert.equal(button.textContent, 'Enable notifications'); assert.equal(button.disabled, false);
+  }
+  assert.ok(!fixture.events.includes('permission'));
+  fixture.events.length = 0;
+  fixture.environment.Notification.requestPermission = () => {
+    assert.equal(header[0].disabled, false, 'the clicked button is still enabled when requesting permission');
+    fixture.events.push('permission'); fixture.environment.Notification.permission = 'granted';
+    return Promise.resolve('granted');
+  };
+  const clicked = header[0].emit('click');
+  assert.deepEqual(fixture.events, ['permission']);
+  await clicked;
+  for (const [button] of controls.parts) {
+    assert.equal(button.textContent, 'Notifications: on'); assert.equal(button.attributes['aria-checked'], 'true');
+  }
+  assert.equal(fixture.calls.find(call => call.options.method === 'POST').options.headers['X-CSRF-Token'], 'session-csrf');
+  controls.dispose();
+});
+
+test('dismissing a prompt keeps both Enable notifications controls available for the next click', async () => {
+  const fixture = harness({ grant: 'default' });
+  const controls = mounted(fixture); await controls.ready; fixture.events.length = 0;
+  await controls.parts[0][0].emit('click');
+  assert.deepEqual(fixture.events, ['permission']);
+  for (const [button, status] of controls.parts) {
+    assert.equal(button.textContent, 'Enable notifications'); assert.equal(button.disabled, false);
+    assert.match(status.textContent, /not granted|remain off/); assert.doesNotMatch(status.textContent, /blocked/);
+  }
+  fixture.environment.Notification.requestPermission = () => {
+    fixture.environment.Notification.permission = 'granted'; return Promise.resolve('granted');
+  };
+  await controls.parts[1][0].emit('click');
+  assert.ok(controls.parts.every(([button]) => button.textContent === 'Notifications: on'));
+  controls.dispose();
+});
+
+test('genuine denial shows blocked and actionable Edge help in both controls, then rechecks after settings change', async () => {
+  const fixture = harness({ grant: 'denied' });
+  const controls = mounted(fixture); await controls.ready; fixture.events.length = 0;
+  await controls.parts[0][0].emit('click');
+  assert.deepEqual(fixture.events, ['permission']);
+  for (const [button, status, help, instructions] of controls.parts) {
+    assert.equal(button.textContent, 'Notifications: blocked'); assert.equal(button.disabled, true);
+    assert.match(status.textContent, /denied|blocked/);
+    assert.equal(help.textContent, 'How to unblock'); assert.equal(help.hidden, false);
+    assert.equal(help.attributes['aria-controls'], instructions.id);
+  }
+  await controls.parts[1][2].emit('click');
+  for (const [, , help, instructions] of controls.parts) {
+    assert.equal(help.attributes['aria-expanded'], 'true'); assert.equal(instructions.hidden, false);
+    assert.match(instructions.textContent, /Edge.*Site settings.*Notifications.*Allow/);
+  }
+  fixture.environment.Notification.permission = 'granted';
+  await controls.listeners.get('focus')();
+  assert.ok(controls.parts.every(([button, , help]) => button.textContent === 'Enable notifications' && !button.disabled && help.hidden));
+  fixture.events.length = 0;
+  await controls.parts[0][0].emit('click');
+  assert.ok(!fixture.events.includes('permission')); assert.ok(fixture.events.includes('register'));
+  controls.dispose();
+});
+
+test('already granted permission enables registration with one click and no new permission request', async () => {
+  const fixture = harness({ permission: 'granted' });
+  const controls = mounted(fixture); await controls.ready; fixture.events.length = 0;
+  await controls.parts[1][0].emit('click');
+  assert.deepEqual(fixture.events, ['public-key', 'subscribe', 'register']);
+  assert.ok(controls.parts.every(([button]) => button.textContent === 'Notifications: on'));
+  controls.dispose();
+});
+
+test('a granted requestPermission result is honored before the permission getter updates', async () => {
+  const fixture = harness();
+  fixture.environment.Notification.requestPermission = () => {
+    fixture.events.push('permission'); return Promise.resolve('granted');
+  };
+  // Some permission updates reach the synchronous getter after the promise settles.
+  assert.equal(await fixture.push.enable(), 'on');
+  assert.deepEqual(fixture.events, ['permission', 'public-key', 'subscribe', 'register']);
+  fixture.environment.Notification.permission = 'granted';
+  assert.equal(await fixture.push.state(), 'on');
+});
+
+test('focus refresh preserves the latest granted-permission enable failure instead of replacing it with off', async () => {
+  const fixture = harness({ permission: 'granted' });
+  fixture.registration.pushManager.subscribe = async () => { throw new DOMException('private capability material', 'AbortError'); };
+  const controls = mounted(fixture); await controls.ready;
+  await controls.parts[0][0].emit('click');
+  const result = controls.parts[0][1].textContent;
+  assert.match(result, /browser push service/i);
+  await controls.listeners.get('focus')();
+  assert.equal(controls.parts[0][1].textContent, result);
+  assert.equal(controls.parts[1][1].textContent, result);
+  controls.dispose();
+});
+
+test('the latest not-granted enable result survives focus until permission changes or the next attempt', async () => {
+  const fixture = harness({ grant: 'default' });
+  const controls = mounted(fixture); await controls.ready;
+  await controls.parts[0][0].emit('click');
+  const result = controls.parts[0][1].textContent;
+  assert.match(result, /Permission was not granted/);
+  await controls.listeners.get('focus')();
+  assert.equal(controls.parts[0][1].textContent, result);
+  fixture.environment.Notification.permission = 'granted';
+  await controls.listeners.get('focus')();
+  assert.doesNotMatch(controls.parts[0][1].textContent, /not granted/);
+  controls.dispose();
+});
+
+test('granted enable trace proves active matching worker, absent subscription, subscribe, POST and refresh-on', async () => {
+  const fixture = harness({ permission: 'granted' });
+  const controls = mounted(fixture); await controls.ready;
+  await controls.parts[0][0].emit('click');
+  await controls.listeners.get('focus')();
+  assert.deepEqual(fixture.push.trace.map(entry => entry.stage), [
+    'enable-start', 'permission-granted', 'permission-observed-granted', 'public-key', 'public-key-ok',
+    'worker-lookup', 'worker-active', 'worker-scope-match', 'get-subscription', 'subscription-absent',
+    'subscribe-start', 'subscribe-ok', 'register-start', 'register-ok', 'enable-on', 'refresh-on'
+  ]);
+  assert.equal(fixture.calls.filter(call => call.options.method === 'POST').length, 1);
+  assert.ok(!fixture.events.includes('permission'));
+  for (const [button, , , , diagnostic] of controls.parts) {
+    assert.equal(button.textContent, 'Notifications: on'); assert.equal(diagnostic.hidden, false);
+    assert.match(diagnostic.children[1].textContent, /register-ok\nenable-on\nrefresh-on/);
+  }
+  controls.dispose();
+});
+
+test('scope mismatch is identified before getSubscription, subscribe or POST', async () => {
+  const fixture = harness({ permission: 'granted' });
+  fixture.registration.scope = 'https://smartcare.test/another-app/';
+  const controls = mounted(fixture); await controls.ready;
+  await controls.parts[0][0].emit('click');
+  assert.ok(fixture.push.trace.some(entry => entry.stage === 'worker-scope-mismatch'));
+  assert.deepEqual(fixture.push.trace.at(-1), { stage: 'worker', errorName: 'Error' });
+  assert.ok(!fixture.events.includes('subscribe')); assert.ok(!fixture.events.includes('register'));
+  controls.dispose();
+});
+
+test('attempt details and preserved errors contain only stages and allowlisted error names', async () => {
+  const fixture = harness({ permission: 'granted' });
+  fixture.registration.pushManager.subscribe = async () => {
+    const error = new Error('private endpoint and authentication key'); error.name = 'private-key-in-name'; throw error;
+  };
+  const controls = mounted(fixture); await controls.ready;
+  await controls.parts[0][0].emit('click'); await controls.listeners.get('focus')();
+  for (const entry of fixture.push.trace) assert.deepEqual(Object.keys(entry), ['stage', 'errorName']);
+  assert.ok(fixture.push.trace.some(entry => entry.stage === 'subscribe' && entry.errorName === 'Error'));
+  assert.equal(fixture.push.trace.at(-1).stage, 'refresh-off');
+  for (const [, status, , , diagnostic] of controls.parts) {
+    assert.match(status.textContent, /Stage: subscribe; error: Error/);
+    assert.doesNotMatch(status.textContent + diagnostic.children[1].textContent, /private|endpoint|authentication/);
+  }
+  const copy = fixture.push.trace; copy[0].stage = 'modified';
+  assert.equal(fixture.push.trace[0].stage, 'enable-start');
+  controls.dispose();
+});
+
+test('a rejected permission prompt cannot leave stale blocked text after Edge permission changes to granted', async () => {
+  const fixture = harness();
+  fixture.environment.Notification.requestPermission = () => {
+    fixture.environment.Notification.permission = 'denied';
+    return Promise.reject(new DOMException('private provider detail', 'NotAllowedError'));
+  };
+  const controls = mounted(fixture); await controls.ready;
+  await controls.parts[0][0].emit('click');
+  assert.equal(controls.parts[0][0].textContent, 'Notifications: blocked');
+  fixture.environment.Notification.permission = 'granted';
+  await controls.listeners.get('focus')();
+  for (const [button, status, help] of controls.parts) {
+    assert.equal(button.textContent, 'Enable notifications'); assert.equal(button.disabled, false);
+    assert.doesNotMatch(status.textContent, /blocked|denied|private provider/); assert.equal(help.hidden, true);
+  }
+  await controls.parts[0][0].emit('click');
+  assert.equal(controls.parts[1][0].textContent, 'Notifications: on');
+  controls.dispose();
+});
+
+test('rapid clicks across header and sidebar create only one prompt, subscription and registration', async () => {
+  const fixture = harness(); let finish;
+  fixture.environment.Notification.requestPermission = () => {
+    fixture.events.push('permission'); return new Promise(resolve => { finish = resolve; });
+  };
+  const controls = mounted(fixture); await controls.ready; fixture.events.length = 0;
+  const first = controls.parts[0][0].emit('click');
+  await controls.parts[1][0].emit('click'); await controls.listeners.get('focus')();
+  assert.deepEqual(fixture.events, ['permission']);
+  assert.ok(controls.parts.every(([button]) => button.disabled));
+  fixture.environment.Notification.permission = 'granted'; finish('granted'); await first;
+  assert.deepEqual(fixture.events, ['permission', 'public-key', 'subscribe', 'register']);
+  controls.dispose();
+});
+
+test('provider NotAllowedError with granted permission is a retryable provider error, never blocked or leaked', async () => {
+  const fixture = harness({ permission: 'granted' });
+  const subscribe = fixture.registration.pushManager.subscribe;
+  fixture.registration.pushManager.subscribe = async () => { throw new DOMException('private endpoint and key material', 'NotAllowedError'); };
+  const controls = mounted(fixture); await controls.ready;
+  await controls.parts[0][0].emit('click');
+  for (const [button, status, help] of controls.parts) {
+    assert.equal(button.textContent, 'Enable notifications'); assert.equal(button.disabled, false);
+    assert.match(status.textContent, /browser push service/i); assert.doesNotMatch(status.textContent, /blocked|private endpoint|key material/);
+    assert.equal(help.hidden, true);
+  }
+  fixture.registration.pushManager.subscribe = subscribe;
+  await controls.parts[1][0].emit('click');
+  assert.equal(controls.parts[0][0].textContent, 'Notifications: on');
+  controls.dispose();
+});
+
+test('missing VAPID configuration and transient API checks explain the problem and permit retry', async () => {
+  for (const publicKeyStatus of [404, 503]) {
+    const fixture = harness({ publicKeyStatus });
+    const controls = mounted(fixture); await controls.ready;
+    for (const [button, status] of controls.parts) {
+      assert.equal(button.textContent, 'Enable notifications'); assert.equal(button.disabled, false);
+      assert.match(status.textContent, new RegExp('HTTP ' + publicKeyStatus));
+      assert.doesNotMatch(status.textContent, /blocked/);
+    }
+    assert.ok(!fixture.events.includes('permission'));
+    fixture.api.pushPublicKey = async () => ({ publicKey });
+    await controls.parts[0][0].emit('click');
+    assert.equal(controls.parts[1][0].textContent, 'Notifications: on');
+    controls.dispose();
+  }
+});
+
+test('service-worker failure and synchronous permission failure remain accurate, private and retryable', async () => {
+  const fixture = harness();
+  const getRegistration = fixture.environment.navigator.serviceWorker.getRegistration;
+  fixture.environment.navigator.serviceWorker.getRegistration = async () => { throw new Error('private endpoint'); };
+  const controls = mounted(fixture); await controls.ready;
+  assert.match(controls.parts[0][1].textContent, /service worker/i);
+  assert.equal(controls.parts[0][0].disabled, false);
+  fixture.environment.navigator.serviceWorker.getRegistration = getRegistration;
+  fixture.environment.Notification.requestPermission = () => { throw new DOMException('private endpoint', 'NotAllowedError'); };
+  await controls.parts[0][0].emit('click');
+  assert.equal(controls.parts[1][0].textContent, 'Enable notifications'); assert.equal(controls.parts[1][0].disabled, false);
+  assert.match(controls.parts[1][1].textContent, /permission request/);
+  assert.doesNotMatch(controls.parts[1][1].textContent, /blocked|private endpoint/);
+  controls.dispose();
+});
+
 test('accessible switches initialize silently, share state, and failed registration never renders checked', async () => {
   const fixture = harness({ registerStatus: 503 });
   const desktop = new Element(), mobile = new Element();
@@ -211,7 +469,7 @@ test('accessible switches initialize silently, share state, and failed registrat
   await controls.ready;
   const [button, status] = desktop.inserted.children;
   assert.equal(button.attributes.role, 'switch'); assert.equal(button.attributes['aria-checked'], 'false');
-  assert.equal(button.attributes['aria-label'], 'Alert notifications'); assert.equal(status.attributes.role, 'status');
+  assert.equal(button.attributes['aria-label'], 'Enable notifications'); assert.equal(status.attributes.role, 'status');
   assert.equal(button.attributes['aria-describedby'], status.id); assert.ok(!fixture.events.includes('permission'));
   await button.emit('click');
   assert.equal(button.attributes['aria-checked'], 'false'); assert.match(status.textContent, /not enabled/);
@@ -221,8 +479,9 @@ test('accessible switches initialize silently, share state, and failed registrat
   controls.dispose(); assert.equal(button.handlers.size, 0); assert.equal(desktop.inserted.removed, true);
 });
 
-test('blocked and unavailable switches explain why they cannot be enabled', async () => {
-  for (const fixture of [harness({ permission: 'denied' }), harness({ publicKeyStatus: 404 })]) {
+test('genuinely blocked and unsupported browser controls explain why they cannot be enabled', async () => {
+  const unsupported = harness(); delete unsupported.environment.PushManager;
+  for (const fixture of [harness({ permission: 'denied' }), unsupported]) {
     const logout = new Element();
     const controls = mountPushSwitches(fixture.push, [logout], { document: { createElement: () => new Element() }, window: {} });
     await controls.ready;
@@ -360,7 +619,7 @@ for (const app of ['frontoffice', 'backoffice']) {
     assert.deepEqual(runtime.opened, [runtime.scope + '#alerts']);
     const source = readFileSync(new URL('../' + app + '/sw.js', import.meta.url), 'utf8');
     assert.match(source, /\.\.\/shared\/push\.mjs/);
-    assert.match(source, app === 'frontoffice' ? /smartcare-patient-static-v11/ : /smartcare-supervision-static-v10/);
+    assert.match(source, app === 'frontoffice' ? /smartcare-patient-static-v13/ : /smartcare-supervision-static-v12/);
   });
 
   test(`${app} root-hosted PWA clicks keep their own origin and scope`, async () => {

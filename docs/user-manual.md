@@ -6,10 +6,19 @@ Web Push is **UNVERIFIED** until the deployment team records real-device checks.
 optional; always use the alerts page to review stored alerts.
 
 Sign in to the patient or staff app and find the Notifications switch beside Sign out.
-Turn it on explicitly and accept the browser permission prompt. Opening the page never
-prompts. The switch turns on only after registration succeeds. If permission is blocked,
-allow notifications for SmartCare in browser/device settings and try again. An unavailable
-message means this browser/context or the server cannot currently use push.
+Click **Enable notifications** and choose Allow in the browser permission prompt. Opening
+the page never prompts. If you dismiss the prompt, Enable notifications remains available.
+If permission is already granted, the click registers this browser without asking again.
+Both controls show **Notifications: on** only after successful registration.
+
+**Notifications: blocked** means the browser reports permission denied. Click **How to
+unblock**: in Edge select View site information beside the address bar > Site settings >
+Notifications > Allow. Reload SmartCare, then click Enable notifications. A managed setting
+may require your administrator. Other failures identify the worker, browser push service or
+SmartCare API and offer a retry where possible; they are not labelled blocked.
+If Enable does not finish, expand **Notification details**. It shows only the latest
+attempt's stages and error names, and remains readable when the window regains focus.
+Share those lines with the team; do not share subscription objects, endpoints or keys.
 
 On iPhone/iPad, add SmartCare to the Home Screen, open that installed app, then enable
 notifications there. Installed-PWA behavior requires physical testing.

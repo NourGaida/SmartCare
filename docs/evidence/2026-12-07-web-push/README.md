@@ -1,5 +1,23 @@
 # Task 07B completion evidence — 2026-12-07
 
+Latest live check: [Chrome delivery investigation](delivery-investigation.md). An isolated
+fresh rule alert reached provider acceptance (HTTP 201 success path, sent +1 and updated
+lastSuccessAt). The original alert has no per-alert status record. Chrome receipt/worker/
+Windows display remain UNVERIFIED; a separate local display check was requested.
+
+Latest diagnosis: [granted permission and attempt tracing](granted-permission.md).
+39 focused / 144 full frontend tests pass. The demo now keeps Enable results visible and
+shows stage/error-only details. Actual Edge trace and real delivery remain UNVERIFIED.
+
+Latest UI follow-up: [notification control diagnosis and fix](notification-controls.md).
+33 focused / 138 full frontend tests pass; the fixed API WAR serves both PWAs in the
+existing demo. Edge's saved permission and actual notification delivery remain UNVERIFIED.
+
+Latest follow-up: [local full smoke and interactive demo](local-run.md). All release-smoke
+assertions passed locally with a documented cached MongoDB version override; the exact
+pinned-image run and real-browser delivery remain UNVERIFIED. Earlier results below are
+the previous completion checkpoint.
+
 **Web Push: UNVERIFIED pending real devices.** Branch `feat/web-push`, HEAD/main
 `2c84e14538265a3808d5cf7293771ae1b500925c`. No commit, push, PR publication, merge or
 production operation was performed. Existing uncommitted feature work was preserved.

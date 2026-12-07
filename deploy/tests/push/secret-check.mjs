@@ -1,6 +1,6 @@
 // Targeted pre-PR check. Reports paths/reasons only, never matching secret values.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { resolve, extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -35,6 +35,6 @@ export function checkRepository() {
   console.log('Targeted secret check passed: ' + scanned + ' text files; no values printed.');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) {
   try { checkRepository(); } catch { console.error('secret-check: failed; review the reported paths'); process.exitCode = 1; }
 }

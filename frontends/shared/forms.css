@@ -14,7 +14,10 @@ input:focus-visible,textarea:focus-visible{outline:3px solid #52c2c7;outline-off
 .push-switch{min-height:44px;white-space:normal}
 .push-switch[aria-checked=true]{background:var(--teal);border-color:var(--teal);color:#fff}
 .push-switch:focus-visible{outline:3px solid #52c2c7;outline-offset:3px}
+.push-help{justify-self:start;text-align:left;min-height:32px;padding:4px 0;background:none;border:0;font:inherit;cursor:pointer}
+.push-help:focus-visible{outline:3px solid #52c2c7;outline-offset:3px}
 .push-message{font-size:11px;line-height:1.5;margin:0;color:var(--navy);overflow-wrap:anywhere}
+.push-trace{white-space:pre-wrap;margin-top:6px;font-family:monospace}
 .sidebar-bottom .push-controls{margin-bottom:10px}
 .topbar{height:auto;min-height:74px;padding-top:12px;padding-bottom:12px;flex-wrap:wrap;gap:10px}
 .topbar-actions{min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end}

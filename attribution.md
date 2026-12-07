@@ -34,6 +34,19 @@ The [evidence](docs/evidence/2026-12-web-push-backend/README.md) distinguishes l
 checks from CI-only database/runtime checks. Human review remains pending. RFC test vectors
 come from the cited standards; no production credentials or team contact were invented.
 
+Task 07B delivery investigation (2026-12-07): Codex inspected safe alert/subscription
+metadata and protected counters using a user-approved temporary demo ADMIN account,
+then disabled that account. One controlled fresh alert reached the provider's 201 success
+path; real notification display remains UNVERIFIED. [Request](docs/prompts/2026-12-07-web-push-delivery-trace.md),
+[evidence](docs/evidence/2026-12-07-web-push/delivery-investigation.md). No sender code changed.
+
+Task 07B notification controls (2026-12-07): Codex diagnosed the shared labels/error states,
+added explicit enable/unblock/retry controls and regression tests from the
+[notification-control request](docs/prompts/2026-12-07-web-push-notification-controls.md).
+[Evidence](docs/evidence/2026-12-07-web-push/notification-controls.md) records the reproduced
+UI defects, 33/138 local passing tests and unchanged demo configuration. Actual Edge-profile
+permission and real notification delivery remain UNVERIFIED; team review remains pending.
+
 Task 07B completion (2026-12-07): Codex added owner-only OpenSSL key tooling, isolated CI
 HTTPS smoke fixtures, configuration and deployment/user documentation from the
 [completion request](docs/prompts/2026-12-07-web-push-completion.md).

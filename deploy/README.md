@@ -87,5 +87,9 @@ exact bytes with the actual newly stored alert ID. A quiet-period check rejects 
 Only boolean/count assertions are uploaded; no keys, endpoints, headers or identities.
 The workflow removes containers and volumes in its final cleanup.
 
-See [completion evidence](../docs/evidence/2026-12-07-web-push/README.md). Full release smoke
-has not run locally or in hosted CI for this unpublished change. Real-device checks remain open.
+See [completion evidence](../docs/evidence/2026-12-07-web-push/README.md) and the
+[local smoke/demo follow-up](../docs/evidence/2026-12-07-web-push/local-run.md). All release-smoke
+assertions passed locally with a cached MongoDB 8.3.17 override after Docker Hub failed to
+download pinned 8.0.10. The exact pinned-image run and real-device delivery remain open.
+The separate Windows demo uses normal providers and trusted localhost HTTPS; its scoped
+Alert/Status/Stop commands are in that follow-up. No hosted run was initiated in this session.

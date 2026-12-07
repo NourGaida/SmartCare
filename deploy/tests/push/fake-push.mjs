@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createECDH, createHmac, createDecipheriv, createPublicKey, randomBytes, verify } from 'node:crypto';
 import { createServer } from 'node:https';
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, realpathSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -108,7 +108,7 @@ export function assertResult(directory, alertId) {
   return { requests: 1, vapid: true, aes128gcm: true, exactStoredAlertPayload: true };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) {
   const [command, directory, argument] = process.argv.slice(2);
   try {
     if (command === 'prepare') prepare(directory, argument);

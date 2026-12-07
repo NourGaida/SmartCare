@@ -24,6 +24,12 @@ the single first-insert hook and rerun affected checks without rewriting publish
 ADR-0016 is free on fetched main; recheck at publication. The original handoff appendix is
 unavailable; `docs/prompts/2026-12-web-push.md` has not been fabricated.
 
+Local testing follow-up: all four release-smoke assertion steps passed, including one real
+detector-created alert -> one HTTPS push -> exact decrypted stored alert ID, HTTPS checks
+and rollback. The local overlay used cached MongoDB 8.3.17 because the pinned 8.0.10 download
+failed. A separate trusted-HTTPS Windows demo is running for user observation. Real-provider
+browser delivery remains **UNVERIFIED**. [Details](evidence/2026-12-07-web-push/local-run.md).
+
 ## Legend
 `PASS` verified with evidence · `PARTIAL` partly done · `FAIL` broken · `NOT IMPLEMENTED` · `BLOCKED` needs external access · `NOT VERIFIED` done but not yet exercised.
 

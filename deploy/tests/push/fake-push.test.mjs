@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createECDH, createHmac, createCipheriv, createPrivateKey, randomBytes, sign } from 'node:crypto';
 import { request } from 'node:https';
 import { once } from 'node:events';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { HOST, prepare, serve, assertResult, decryptPush, verifyVapid } from './fake-push.mjs';
+import { HOST, serve, assertResult, decryptPush, verifyVapid } from './fake-push.mjs';
 
 const b64 = bytes => Buffer.from(bytes).toString('base64url');
 const hmac = (key, value) => createHmac('sha256', key).update(value).digest();
@@ -54,7 +54,12 @@ test('real local HTTPS fixture requires its certificate, decrypts exact payload,
   });
   const pair = signingPair(), env = join(directory, 'test.env');
   writeFileSync(env, 'VAPID_PUBLIC_KEY=' + b64(pair.getPublicKey()) + '\nVAPID_SUBJECT=' + subject + '\n', { mode: 0o600 });
-  prepare(directory, env);
+  // Windows local smoke links the checkout into a disposable working directory.
+  // ESM resolves that link; the executable guard must resolve argv[1] too.
+  const scripts = join(directory, 'scripts');
+  symlinkSync(resolve('deploy/tests/push'), scripts, 'junction');
+  const prepared = spawnSync(process.execPath, [join(scripts, 'fake-push.mjs'), 'prepare', directory, env], { encoding: 'utf8' });
+  assert.equal(prepared.status, 0, 'CLI preparation through a directory link must succeed');
   const openssl = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
     '-nodes', '-sha256', '-days', '1', '-subj', '/CN=' + HOST, '-addext', 'subjectAltName=DNS:' + HOST,
     '-keyout', join(directory, 'server.key'), '-out', join(directory, 'server.crt')], { stdio: 'ignore' });

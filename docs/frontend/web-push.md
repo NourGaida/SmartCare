@@ -7,13 +7,31 @@ does not request notification permission. Enabling is an explicit user action.
 | State | Meaning and action |
 | --- | --- |
 | unsupported | This device/browser/context or server cannot currently use push. A message explains unavailability. Missing server VAPID keys are handled here. |
-| blocked | Browser/device notification permission is denied. Change the SmartCare permission in browser/device settings, then return to the app. |
-| off | No confirmed current-user binding for this app. Click the switch to request permission and enable. |
+| blocked | The browser actually reports `Notification.permission === 'denied'`. The control says Notifications: blocked and provides How to unblock with Edge instructions. |
+| off | No confirmed current-user binding for this app. Click Enable notifications. A dismissed/default prompt leaves this action available; granted permission skips the prompt and registers directly. |
 | on | Permission is granted, this app has a browser subscription, and its retained subscription ID belongs to the signed-in account on the API. |
 
 On iPhone/iPad, add SmartCare to the Home Screen and open the installed app before enabling.
 This includes iPads presenting a desktop user agent. See the [WebKit explanation](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/#web-push-on-ios-and-ipados).
 Actual installed-device testing is still UNVERIFIED.
+
+The header and sidebar controls share one operation and cannot issue duplicate requests.
+Permission is requested in the click before disabling its source button, network requests or
+service-worker readiness awaits. No page-load/focus refresh requests permission. Only a
+successful server registration shows Notifications: on. A provider NotAllowedError while
+permission remains granted is a retryable provider error, not a blocked site permission.
+Service-worker, VAPID and API failures have separate messages; transient failures keep
+Enable notifications available. Raw exception messages, endpoints and keys are never shown.
+The latest Enable result survives a focus refresh. Expand Notification details to inspect
+its in-memory stage/error-name trace: permission read/result, worker activity/scope match,
+subscription presence, subscribe, registration and subsequent refresh. No endpoint, key,
+ID, URL or raw exception is recorded there. A granted requestPermission promise result is
+honored even before the synchronous permission getter updates; an actual denied getter
+still prevents subscribing.
+
+For a genuinely blocked site, click How to unblock. In Edge select View site information
+beside the address bar, then Site settings > Notifications > Allow. Reload SmartCare and
+click Enable notifications. See [Microsoft's instructions](https://support.microsoft.com/en-gb/edge/manage-website-notifications-in-microsoft-edge?nochrome=true).
 
 ## Enable, disable and shared devices
 
@@ -67,7 +85,7 @@ authenticated data or bypasses the login form.
 ## Static caching and verification
 
 Both static allowlists include `../shared/push.mjs`. Cache names are
-`smartcare-patient-static-v11` and `smartcare-supervision-static-v10`. API, sessions, keys,
+`smartcare-patient-static-v13` and `smartcare-supervision-static-v12`. API, sessions, keys,
 subscription responses and clinical data are not cached.
 
 Run root frontend suites sequentially from PowerShell:
