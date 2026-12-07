@@ -684,6 +684,56 @@ For every PLANNED route below, `401`, `403` and `404` use the documented envelop
 {"type":"error","error":"forbidden","message":"Forbidden"}
 ```
 
+## Optional Web Push backend (TASK 07B)
+
+All paths below are relative to `/smartcare/api`. All four require the existing IAM session
+cookie; both writes require `X-CSRF-Token`. Identity is taken only from the verified session,
+for any authenticated account role. Without either VAPID key they answer 404 after authentication;
+anonymous/expired sessions still answer 401 and invalid write CSRF still answers 403.
+
+| Method | Path | Success | Body / behavior |
+| --- | --- | --- | --- |
+| GET | `/push/public-key` | 200 | `{"publicKey":"<unpadded base64url P-256 public point>"}` |
+| POST | `/me/push-subscriptions` | 200 | Input `{"endpoint":"<HTTPS push URI>","keys":{"p256dh":"<public point>","auth":"<16-byte secret>"}}`; returns metadata below. A supplied userId is ignored. |
+| GET | `/me/push-subscriptions` | 200 | `{"subscriptions":[<metadata>]}` for the caller only, at most 10. |
+| DELETE | `/me/push-subscriptions/{id}` | 204 | Deletes only the caller's subscription; missing, malformed or another owner's ID returns 404. |
+
+Metadata is `{"id":"<opaque UUID>","createdAt":"<UTC instant>","lastSuccessAt":null}`;
+lastSuccessAt becomes a UTC instant after a successful send. Every response is no-store.
+Endpoint, p256dh, auth, userId and User-Agent are not returned. User-Agent is stored server-side
+as printable ASCII capped at 160 characters. Re-registering an endpoint updates/transfers it
+to the caller, retaining the ID and resetting metadata when ownership changes. Registration
+that would exceed 10 subscriptions, including a transfer, returns 409 `subscription_limit`.
+Invalid endpoints/keys/JSON return 400 `invalid_request`. Storage errors return 503
+`push_unavailable`; write-ahead audit failure returns 503 `audit_unavailable` without mutation.
+
+Only HTTPS on default port/443 and configured hosts is accepted. Defaults:
+`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`,
+`*.notify.windows.com`. IP literals, unknown hosts, credentials and fragments are rejected.
+Wildcard matching is on hostname boundaries and does not include the suffix's apex.
+No redirect is followed. Override via a comma-separated `PUSH_ENDPOINT_ALLOWLIST`.
+An empty override uses those defaults. All four deployment variables are optional and
+empty in the example; `VAPID_SUBJECT` must be a monitored team contact supplied by the
+deployment owner when enabling push. Keys are unpadded base64url P-256 public point
+(65 bytes) and private scalar (32 bytes). See [deployment notes](../../deploy/README.md)
+for generation and rotation. Rotation requires browser re-subscription with the new public
+key; existing subscriptions are not migrated automatically.
+
+New first-insert confirmed rule alerts offer only their UUID to a 1,000-entry in-memory queue.
+One managed worker resolves active recipients at send time. Ciphertext contains exactly
+`{"alertId":"<event UUID>"}`, using RFC 8291 and VAPID (RFC 8292), TTL 3600, Urgency high.
+Replays, resolution and ML predictions enqueue nothing. Delivery is best-effort, with at most
+three attempts. ADMIN-only `/admin/ingestion` includes `push_sent`, `push_expired`, `push_failed`
+and `push_dropped`. Details and Task 03 integration requirements: [ADR-0016](../decisions/ADR-0016-web-push.md).
+Outbound HTTPS uses normal certificate/hostname validation. Restart and queue overflow can
+lose pending pushes while the persisted alert remains available. There is no durable outbox.
+Public-service and real-device delivery remain **UNVERIFIED**; CI's isolated HTTPS fixture
+is not physical-device evidence.
+
+Audited actions are `push.subscribe` and `push.unsubscribe`, including worker expiry removal.
+They target the opaque subscription ID only; endpoint/keys/auth are excluded. Successful writes
+use write-ahead audit; response filtering records failures/refusals with no raw path ID.
+
 ## Audit trail (TASK 04)
 
 Both WARs write to the `audit_events` collection, insert only, each through its one `AuditTrail` class. The full design is in [ADR-0015](../decisions/ADR-0015-bounded-reads-and-audit-trail.md).

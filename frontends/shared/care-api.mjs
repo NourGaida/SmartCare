@@ -1,14 +1,15 @@
 export function createCareApi(baseUrl, session, request = globalThis.fetch) {
-  async function send(path, { signal, body, accept = 'application/json' } = {}) {
+  async function send(path, { signal, body, method = body === undefined ? 'GET' : 'POST',
+    accept = 'application/json', allowNotFound = false } = {}) {
     const headers = { Accept: accept };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
-      headers['X-CSRF-Token'] = session.csrfToken;
     }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) headers['X-CSRF-Token'] = session.csrfToken;
     let response;
     try {
       response = await request(new URL(path, baseUrl), {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         credentials: 'same-origin', cache: 'no-store', redirect: 'error',
         headers, signal, body: body === undefined ? undefined : JSON.stringify(body)
       });
@@ -21,9 +22,12 @@ export function createCareApi(baseUrl, session, request = globalThis.fetch) {
       error.code = 'SESSION_EXPIRED';
       throw error;
     }
-    if (!response.ok) {
+    if (!response.ok && !(allowNotFound && response.status === 404)) {
       const data = await response.json().catch(() => null);
-      throw new Error(data?.message || `SmartCare returned HTTP ${response.status}. Please retry.`);
+      const error = new Error(data?.message || `SmartCare returned HTTP ${response.status}. Please retry.`);
+      error.status = response.status;
+      error.code = data?.error;
+      throw error;
     }
     return response;
   }
@@ -62,6 +66,10 @@ export function createCareApi(baseUrl, session, request = globalThis.fetch) {
   const item = value => encodeURIComponent(value);
   const patient = id => 'patients/' + item(id);
   return {
+    pushPublicKey: () => call('push/public-key'),
+    pushSubscriptions: () => list('me/push-subscriptions', 'subscriptions'),
+    registerPushSubscription: subscription => call('me/push-subscriptions', { body: subscription }),
+    removePushSubscription: id => send('me/push-subscriptions/' + item(id), { method: 'DELETE', allowNotFound: true }),
     assignedPatients: signal => list('patients', 'patients', signal),
     patientMeasurements: (id, signal, params) => page(patient(id) + '/measurements', 'measurements', params, signal),
     exportPatientMeasurements: (id, params, signal) => csv(patient(id) + '/measurements/export', params, signal),

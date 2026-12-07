@@ -463,7 +463,9 @@ test('production frontend does not persist sessions, readings or alerts in brows
   for (const folder of ['shared', 'frontoffice', 'backoffice']) {
     for (const filename of readdirSync(resolve(root, folder), { recursive: true }).filter(file => /\.(js|mjs)$/.test(file))) {
       const source = readFileSync(resolve(root, folder, filename), 'utf8');
-      assert.doesNotMatch(source, /\b(?:localStorage|sessionStorage|indexedDB)\b/, filename);
+      // Push retains only an opaque per-app subscription ID, never account or clinical data.
+      // push.test.mjs verifies the actual persisted values, rather than allowing arbitrary storage.
+      assert.doesNotMatch(source, filename === 'push.mjs' ? /\b(?:sessionStorage|indexedDB)\b/ : /\b(?:localStorage|sessionStorage|indexedDB)\b/, filename);
       if (!filename.endsWith('sw.js') && !filename.endsWith('sw-kill.js')) assert.doesNotMatch(source, /\bcaches\s*\./, filename);
     }
   }

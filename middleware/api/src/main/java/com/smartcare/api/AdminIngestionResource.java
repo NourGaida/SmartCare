@@ -2,6 +2,7 @@ package com.smartcare.api;
 
 import com.smartcare.api.audit.AuditTrail;
 import com.smartcare.api.ingestion.IngestionCounters;
+import com.smartcare.api.push.PushCounters;
 import com.smartcare.api.security.SecurityFilter;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.core.security.Roles;
@@ -26,16 +27,23 @@ public class AdminIngestionResource {
 
     private final IngestionCounters counters;
     private final AuditTrail audit;
+    private final PushCounters push;
 
     protected AdminIngestionResource() {
         this.counters = null;
         this.audit = null;
+        this.push = null;
+    }
+
+    public AdminIngestionResource(IngestionCounters counters, AuditTrail audit) {
+        this(counters, audit, new PushCounters());
     }
 
     @Inject
-    public AdminIngestionResource(IngestionCounters counters, AuditTrail audit) {
+    public AdminIngestionResource(IngestionCounters counters, AuditTrail audit, PushCounters push) {
         this.counters = counters;
         this.audit = audit;
+        this.push = push;
     }
 
     @GET
@@ -48,10 +56,10 @@ public class AdminIngestionResource {
         if (!session.hasRole(Roles.ADMIN)) {
             return json(403, error("forbidden", "Access denied."));
         }
-        return json(200, body(counters.snapshot(), audit.failures()));
+        return json(200, body(counters.snapshot(), audit.failures(), push.snapshot()));
     }
 
-    static String body(IngestionCounters.Snapshot snapshot, long auditWriteFailures) {
+    static String body(IngestionCounters.Snapshot snapshot, long auditWriteFailures, PushCounters.Snapshot push) {
         JsonObjectBuilder reasons = Json.createObjectBuilder();
         snapshot.rejectedByReason().forEach(reasons::add);
         JsonObjectBuilder body = Json.createObjectBuilder()
@@ -65,7 +73,9 @@ public class AdminIngestionResource {
                 .add("ownershipConflict", snapshot.ownershipConflict())
                 .add("outOfOrder", snapshot.outOfOrder())
                 .add("rejectedByReason", reasons.build())
-                .add("auditWriteFailures", auditWriteFailures);
+                .add("auditWriteFailures", auditWriteFailures)
+                .add("push_sent", push.sent()).add("push_expired", push.expired())
+                .add("push_failed", push.failed()).add("push_dropped", push.dropped());
         if (snapshot.lastRejectionReason() == null) {
             body.addNull("lastRejectionReason");
         } else {

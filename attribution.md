@@ -28,6 +28,26 @@ Ce document est un livrable obligatoire, mis à jour à chaque sprint. Il prése
 
 ### Usages confirmés pour cette session
 
+Task 07B backend (2026-12-07): Codex implemented the API-WAR push package, integration,
+tests and documentation from the [saved request](docs/prompts/2026-12-07-web-push-backend.md).
+The [evidence](docs/evidence/2026-12-web-push-backend/README.md) distinguishes local passing
+checks from CI-only database/runtime checks. Human review remains pending. RFC test vectors
+come from the cited standards; no production credentials or team contact were invented.
+
+Task 07B completion (2026-12-07): Codex added owner-only OpenSSL key tooling, isolated CI
+HTTPS smoke fixtures, configuration and deployment/user documentation from the
+[completion request](docs/prompts/2026-12-07-web-push-completion.md).
+[Completion evidence](docs/evidence/2026-12-07-web-push/README.md) distinguishes local tests
+from unrun hosted/full-stack and physical-device checks. Team review remains pending;
+Web Push is UNVERIFIED and production operations remain with the deployment owner.
+
+Task 07B frontend follow-up (2026-12-07): Codex implemented shared push controls, API-helper
+integration, worker notification/click behavior, an assigned-patient staff alerts route and Node
+tests from the [frontend request](docs/prompts/2026-12-07-web-push-frontend.md).
+[Frontend evidence](docs/evidence/2026-12-web-push-frontend/README.md) separates mocked local
+verification from unverified real-browser delivery. Existing backend edits were preserved;
+human review remains pending.
+
 | Tâche | Outil / modèle | Prompt ou résumé | Contribution de l’IA | Vérification humaine |
 | --- | --- | --- | --- | --- |
 | Formulation de la demande documentaire | ChatGPT · version exacte non conservée | À partir du schéma d'architecture fourni par l'équipe, formuler la demande de mise à jour du README et de la déclaration d'attribution. | Aide à la formulation de la demande de cette session, déclarée par l'équipe. | à confirmer par l’équipe |
@@ -132,6 +152,6 @@ Nous sommes conscients que la falsification de ce document ou la non-maîtrise t
 
 - [ ] **Lu et approuvé par l'ensemble des membres de l'équipe**
 
-**Date de dernière mise à jour :** 05/12/2026
+**Date de dernière mise à jour :** 07/12/2026
 
 **Équipe 9 — SmartCare**

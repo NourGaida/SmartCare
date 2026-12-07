@@ -87,6 +87,16 @@ $wildfly = 'C:\path\to\wildfly'
 
 ## Health checks
 
+Task 07B adds optional authenticated `GET /push/public-key`, `GET/POST /me/push-subscriptions`
+and `DELETE /me/push-subscriptions/{id}` under `/smartcare/api`. Writes require the existing
+CSRF header and write-ahead audit. Missing VAPID keys keep these routes disabled (404 after
+authentication), and confirmed alerts still persist. All new push classes live in
+`com.smartcare.api.push`; the shared core stays passive. See
+[ADR-0016](../../docs/decisions/ADR-0016-web-push.md) and the [contract](../../docs/api/contract.md).
+
+`GET /admin/ingestion` additionally exposes `push_sent`, `push_expired`, `push_failed` and
+`push_dropped`, for ADMIN only. These counters reset on API redeployment.
+
 ```powershell
 curl.exe -i http://localhost:8080/smartcare/api/health
 curl.exe -i http://localhost:8080/smartcare/api/health/database
