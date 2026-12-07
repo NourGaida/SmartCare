@@ -1,0 +1,9 @@
+modules:
+  https_health:
+    prober: http
+    timeout: 4s
+    http:
+      method: GET
+      fail_if_not_ssl: true
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ['"status"\s*:\s*"ok"']

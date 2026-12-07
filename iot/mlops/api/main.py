@@ -1,10 +1,10 @@
-
 """Private experimental inference API. A failed model leaves liveness available."""
 
 import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from itertools import pairwise
 from time import perf_counter
 
 import pandas as pd
@@ -30,7 +30,11 @@ class PredictLimits:
         self.active = 0
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"] != "/predict" or scope["method"] != "POST":
+        if (
+            scope["type"] != "http"
+            or scope["path"] != "/predict"
+            or scope["method"] != "POST"
+        ):
             return await self.app(scope, receive, send)
         metrics = scope["app"].state.metrics
         started = perf_counter()
@@ -39,7 +43,11 @@ class PredictLimits:
         async def record(response):
             if response["type"] == "http.response.start":
                 succeeded = response["status"] == 200
-                metrics.increment("ml_inference_successes_total" if succeeded else "ml_inference_failures_total")
+                metrics.increment(
+                    "ml_inference_successes_total"
+                    if succeeded
+                    else "ml_inference_failures_total"
+                )
                 metrics.observe("ml_inference_ms", (perf_counter() - started) * 1000)
             await send(response)
 
@@ -47,8 +55,11 @@ class PredictLimits:
 
     async def predict(self, scope, receive, send):
         if self.active >= self.max_concurrent:
-            response = JSONResponse({"detail": "Inference capacity reached"}, status_code=429,
-                                    headers={"Retry-After": "1"})
+            response = JSONResponse(
+                {"detail": "Inference capacity reached"},
+                status_code=429,
+                headers={"Retry-After": "1"},
+            )
             return await response(scope, receive, send)
 
         self.active += 1
@@ -62,13 +73,17 @@ class PredictLimits:
                             return
                         chunk = part.get("body", b"")
                         if len(chunk) > self.max_bytes - len(body):
-                            response = JSONResponse({"detail": "Request body too large"}, status_code=413)
+                            response = JSONResponse(
+                                {"detail": "Request body too large"}, status_code=413
+                            )
                             return await response(scope, receive, send)
                         body.extend(chunk)
                         if not part.get("more_body", False):
                             break
             except TimeoutError:
-                response = JSONResponse({"detail": "Request body timeout"}, status_code=408)
+                response = JSONResponse(
+                    {"detail": "Request body timeout"}, status_code=408
+                )
                 return await response(scope, receive, send)
 
             async def replay():
@@ -89,8 +104,14 @@ def bounded_env(name, default, maximum):
 def load_configured_model():
     directory = os.getenv("SMARTCARE_MODEL_BUNDLE")
     if directory:
-        return load_release(directory, os.getenv("SMARTCARE_MODEL_MANIFEST_SHA256"), os.getenv("SMARTCARE_MODEL_VERSION"))
-    if os.getenv("SMARTCARE_MODEL_VERSION") or os.getenv("SMARTCARE_MODEL_MANIFEST_SHA256"):
+        return load_release(
+            directory,
+            os.getenv("SMARTCARE_MODEL_MANIFEST_SHA256"),
+            os.getenv("SMARTCARE_MODEL_VERSION"),
+        )
+    if os.getenv("SMARTCARE_MODEL_VERSION") or os.getenv(
+        "SMARTCARE_MODEL_MANIFEST_SHA256"
+    ):
         raise ValueError("Pinned model settings require SMARTCARE_MODEL_BUNDLE")
     model = load_legacy_model()
     expected = os.getenv("SMARTCARE_MODEL_SHA256")
@@ -105,30 +126,39 @@ async def lifespan(application):
     application.state.metrics = Metrics()
     try:
         application.state.model = load_configured_model()
-        LOG.info("model_loaded version=%s", application.state.model.manifest["model_version"])
-    except Exception as exc:
+        LOG.info(
+            "model_loaded version=%s", application.state.model.manifest["model_version"]
+        )
+    except Exception as exc:  # noqa: BLE001 - readiness must survive loader and archive errors
         LOG.error("model_unavailable error_type=%s", type(exc).__name__)
     model = application.state.model
     application.state.metrics.set("ml_model_available", int(model is not None))
     for name in ("requests", "successes", "failures", "anomalies", "invalid_windows"):
         application.state.metrics.increment(f"ml_inference_{name}_total", 0)
-    application.state.drift = DriftMonitor(model.manifest.get("reference", {}) if model else {},
-                                          application.state.metrics,
-                                          max(100, bounded_env("SMARTCARE_ML_DRIFT_SAMPLES", 250, 10000)))
+    application.state.drift = DriftMonitor(
+        model.manifest.get("reference", {}) if model else {},
+        application.state.metrics,
+        max(100, bounded_env("SMARTCARE_ML_DRIFT_SAMPLES", 250, 10000)),
+    )
     yield
     application.state.model = None
 
 
 app = FastAPI(title="SmartCare ML Inference API", version="1.0.0", lifespan=lifespan)
-app.add_middleware(PredictLimits,
-                   max_bytes=bounded_env("SMARTCARE_ML_MAX_REQUEST_BYTES", 8192, 65536),
-                   max_concurrent=bounded_env("SMARTCARE_ML_MAX_CONCURRENCY", 2, 16))
+app.add_middleware(
+    PredictLimits,
+    max_bytes=bounded_env("SMARTCARE_ML_MAX_REQUEST_BYTES", 8192, 65536),
+    max_concurrent=bounded_env("SMARTCARE_ML_MAX_CONCURRENCY", 2, 16),
+)
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request, exc):
     request.app.state.metrics.increment("ml_inference_invalid_windows_total")
-    safe = [{k: v for k, v in error.items() if k in ("type", "loc", "msg")} for error in exc.errors()]
+    safe = [
+        {k: v for k, v in error.items() if k in ("type", "loc", "msg")}
+        for error in exc.errors()
+    ]
     return JSONResponse(status_code=422, content={"detail": safe})
 
 
@@ -149,18 +179,23 @@ class PredictionRequest(BaseModel):
         if len(self.measurements) != WINDOW_SIZE:
             raise ValueError(f"Exactly {WINDOW_SIZE} measurements are required")
         times = [m.timestampSeconds for m in self.measurements]
-        if any(b - a != 1 for a, b in zip(times, times[1:])):
+        if any(b - a != 1 for a, b in pairwise(times)):
             raise ValueError("Measurements must be consecutive at 1-second intervals")
         return self
 
 
 def extract_features(measurements):
-    return window_features([m.timestampSeconds for m in measurements],
-                           [m.heartRate for m in measurements], [m.spo2 for m in measurements])
+    return window_features(
+        [m.timestampSeconds for m in measurements],
+        [m.heartRate for m in measurements],
+        [m.spo2 for m in measurements],
+    )
 
 
 def unavailable():
-    return JSONResponse({"status": "unavailable", "modelLoaded": False}, status_code=503)
+    return JSONResponse(
+        {"status": "unavailable", "modelLoaded": False}, status_code=503
+    )
 
 
 @app.get("/health")
@@ -180,8 +215,12 @@ def ready(request: Request):
     model = request.app.state.model
     if model is None:
         return unavailable()
-    return {"status": "ready", "modelLoaded": True, "modelChecksum": model.manifest["artifact_sha256"],
-            "modelVersion": model.manifest["model_version"]}
+    return {
+        "status": "ready",
+        "modelLoaded": True,
+        "modelChecksum": model.manifest["artifact_sha256"],
+        "modelVersion": model.manifest["model_version"],
+    }
 
 
 @app.get("/model-info")
@@ -190,7 +229,9 @@ def model_info(request: Request):
     if model is None:
         return unavailable()
     return {
-        "model": "IsolationForest" if model.manifest["algorithm"] == "isolation_forest" else model.manifest["algorithm"],
+        "model": "IsolationForest"
+        if model.manifest["algorithm"] == "isolation_forest"
+        else model.manifest["algorithm"],
         "modelVersion": model.manifest["model_version"],
         "dataset": model.manifest["dataset"],
         "windowSize": WINDOW_SIZE,
@@ -224,13 +265,19 @@ def predict(payload: PredictionRequest, request: Request):
     threshold = model.manifest["threshold"]
     state = request.app.state
     distribution = model.manifest.get("reference", {}).get("score")
-    bounds = tuple(distribution["edges"]) if distribution else (-0.5, -0.25, -0.1, 0, 0.1, 0.25, 0.5)
+    bounds = (
+        tuple(distribution["edges"])
+        if distribution
+        else (-0.5, -0.25, -0.1, 0, 0.1, 0.25, 0.5)
+    )
     state.metrics.observe("ml_anomaly_score", score, bounds)
     state.metrics.increment("ml_inference_anomalies_total", int(score >= threshold))
     state.drift.record({**feature_values, "score": score})
     return {
         "deviceId": payload.deviceId,
-        "model": "IsolationForest" if model.manifest["algorithm"] == "isolation_forest" else model.manifest["algorithm"],
+        "model": "IsolationForest"
+        if model.manifest["algorithm"] == "isolation_forest"
+        else model.manifest["algorithm"],
         "modelVersion": model.manifest["model_version"],
         "modelChecksum": model.manifest["artifact_sha256"],
         "anomalyScore": score,

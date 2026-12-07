@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 import logging
 import os
+from threading import Thread
 
 import paho.mqtt.client as mqtt
 
@@ -42,8 +43,15 @@ def on_connect(client, userdata, flags, reason_code, properties):
         return
 
     logger.info("Connected to Mosquitto")
+    if userdata is not None:
+        userdata.set("rule_detector_mqtt_connected", 1)
     client.subscribe(MQTT_TOPIC, qos=1)
     logger.info("Subscribed to %s", MQTT_TOPIC)
+
+
+def on_disconnect(client, userdata, flags, reason_code, properties):
+    if userdata is not None:
+        userdata.set("rule_detector_mqtt_connected", 0)
 
 
 def on_message(client, userdata, msg):
@@ -62,16 +70,8 @@ def on_message(client, userdata, msg):
 
         result = detector.detect(measurement)
 
-        logger.info(
-            "device=%s seq=%s status=%s type=%s "
-            "count=%s duration=%.1fs",
-            result.device_id,
-            result.sequence,
-            result.status,
-            result.anomaly_type,
-            result.consecutive_count,
-            result.duration_seconds,
-        )
+        if userdata is not None:
+            userdata.increment("rule_detector_processed_total")
 
         event = event_manager.process(
             result,
@@ -99,22 +99,13 @@ def on_message(client, userdata, msg):
                     publish_info.rc,
                 )
             else:
-                logger.warning(
-                    "EVENT PUBLISHED | device=%s seq=%s event=%s type=%s",
-                    event.device_id,
-                    event.sequence,
-                    event.event_type,
-                    event.anomaly_type,
-                )
+                if userdata is not None:
+                    userdata.increment("rule_detector_events_total")
 
     except (ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
-        logger.warning(
-            "Rejected message on %s: %s",
-            msg.topic,
-            exc,
-        )
-    except Exception:
-        logger.exception("Unexpected detection error")
+        logger.warning("Rejected detector message: %s", type(exc).__name__)
+    except Exception as exc:
+        logger.error("Unexpected detection error: %s", type(exc).__name__)
 
 
 
@@ -167,6 +158,7 @@ def run_detector():
     )
 
     client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
     client.on_message = on_message
     if MQTT_USERNAME:
         client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
@@ -177,7 +169,27 @@ def run_detector():
         MQTT_PORT,
     )
 
-    client.connect(MQTT_HOST, MQTT_PORT, keepalive=30)
+    client.connect_async(MQTT_HOST, MQTT_PORT, keepalive=30)
+    host = os.getenv("SMARTCARE_RULE_METRICS_HOST")
+    if host:
+        from iot.mlops.observability import Metrics, metrics_server
+
+        metrics = Metrics()
+        metrics.set("rule_detector_mqtt_connected", 0)
+        client.user_data_set(metrics)
+        with metrics_server(metrics, host, 9102, "rule_detector_rss_bytes") as server:
+            exporter = Thread(target=server.serve_forever, daemon=True)
+            exporter.start()
+            try:
+                run_loop(client)
+            finally:
+                server.shutdown()
+                exporter.join()
+        return
+    run_loop(client)
+
+
+def run_loop(client):
 
     try:
         client.loop_forever(retry_first_connection=True)
