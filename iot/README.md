@@ -1,5 +1,4 @@
 # IoT
-
 MQTT ingestion components: broker configuration, Node-RED validation gateway, simulator and message contract.
 
 ## Components
@@ -35,7 +34,6 @@ Scenarios: `normal`, `spike`, `sustained`, `missing`, `duplicates`, `disconnect`
 See [`simulator/README.md`](simulator/README.md) for options, expected output and tests.
 
 ## Tests
-
 ```powershell
 python -m unittest iot.simulator.tests.test_simulator -v
 ```

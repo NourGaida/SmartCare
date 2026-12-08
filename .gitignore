@@ -51,3 +51,32 @@ rootCA*
 certs/*
 !certs/README.md
 !certs/.gitkeep
+
+IoT/mlops/mlflow.db
+IoT/mlops/mlartifacts/
+IoT/mlops/mlruns/
+
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Local MLflow data
+mlruns/
+mlartifacts/
+mlflow.db
+*.db-shm
+*.db-wal
+
+# Local datasets
+IoT/mlops/data/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/
