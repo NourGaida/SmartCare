@@ -17,7 +17,10 @@ final class IamAuthorizationMatrix {
             "GET session", "session cookie; returns that session's identity only",
             "GET health", "public liveness; no data",
             "GET health/ready", "public readiness; no data",
-            "POST internal/sessions/introspect", "service token from the loopback interface; not a browser route");
+            "POST internal/v1/sessions/introspect",
+            "service token (current or, during a rotation, previous) on the internal listener without forwarding"
+                    + " headers, or from loopback on one JVM; not a browser route",
+            "POST internal/sessions/introspect", "pre-v1 alias of the same route, same rule; kept for one release");
 
     private IamAuthorizationMatrix() {
     }

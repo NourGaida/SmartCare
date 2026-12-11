@@ -1,4 +1,127 @@
-# Deployment runbook
+# SmartCare two-JVM release runbook
+
+The deployment baseline supplied for `smartcare-health.me` is commit `026de742c6d67956280b1a1029e17454ee505b06` in `/home/ubuntu/SmartCare-two-jvms`. WildFly 42.0.1.Final on JDK 25 runs one Edge/API JVM and one IAM JVM. Undertow and Elytron serve native HTTPS on the edge. The handover records a Let's Encrypt certificate, SSL Labs A+, TLS 1.2/1.3 with X25519MLKEM768, forward secrecy, year-long HSTS, HTTPS redirects, CSP, DNSSEC and CAA restricted to Let's Encrypt with wildcard issuance prohibited. This evidence applies to the deployed baseline. The integration branch requires its own acceptance results.
+
+MongoDB 8, Mosquitto, WildFly management and IAM introspection use private interfaces. MongoDB accounts and service-token files are scoped to each JVM. The broker binds to host loopback, with per-identity ACLs. The rule detector runs in the default stack. The `ml` and `monitoring` profiles require staging and resource approval.
+
+## Stage and verify a release
+
+Use the `smartcare-release-SHA` artifact from the exact successful CI run. Check the PR review, full CI, vulnerability reports and native release-smoke result first. Run first on an isolated host configured like production. On the production host, schedule this procedure with the operator after approval. Keep `CD_ENABLED` disabled until the operator explicitly approves automated deployment.
+
+```bash
+data=/srv/smartcare
+sha="${SMARTCARE_RELEASE_SHA:?export the reviewed full commit SHA}"
+bundle=/home/ubuntu/releases/smartcare-release-$sha
+checkout=/home/ubuntu/releases/source-$sha
+git clone --no-checkout https://github.com/NourGaida/SmartCare.git "$checkout"
+git -C "$checkout" checkout --detach "$sha"
+cd "$checkout"
+test "$(cat "$data/stack-layout")" = two-jvm
+(cd "$bundle" && sha256sum -c SHA256SUMS)
+test "$(jq -r .commit "$bundle/release.json")" = "$sha"
+old_api=$(basename "$(readlink -f "$data/releases/current-api")")
+old_iam=$(basename "$(readlink -f "$data/releases/current-iam")")
+old_pair=$(basename "$(readlink -f "$data/releases/current")")
+printf '%s\n' "rollback: pair=$old_pair api=$old_api iam=$old_iam"
+docker stats --no-stream smartcare-wildfly smartcare-wildfly-iam smartcare-mongodb smartcare-mosquitto smartcare-detector
+```
+
+Verify the runtime manifest and image archive from the same CI run. The runtime manifest binds the release to the exact two-JVM Compose configuration and images that passed native smoke; do not deploy without it.
+
+```bash
+runtime_bundle=/home/ubuntu/releases/smartcare-runtime-$sha
+images_bundle=/home/ubuntu/releases/smartcare-runtime-images-$sha
+(cd "$bundle" && sha256sum --check --strict SHA256SUMS)
+(cd "$images_bundle" && sha256sum --check --strict "$runtime_bundle/runtime-images.sha256")
+test "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$runtime_bundle/runtime.json")" = "$sha"
+cp "$runtime_bundle/runtime.json" "$runtime_bundle/runtime-images.sha256" "$bundle/"
+docker image load -i "$images_bundle/runtime-images.tar.gz"
+image() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["images"][sys.argv[2]])' "$bundle/runtime.json" "$1"; }
+docker image tag "$(image wildfly)" smartcare/wildfly:42.0.1.Final-jdk25
+docker image tag "$(image detector)" smartcare/workers:local
+docker image tag "$(image ml-api)" smartcare/workers-ml:local
+export SMARTCARE_RUNTIME_ROOT="$checkout" SMARTCARE_RUNTIME_CONFIG_SHA
+SMARTCARE_RUNTIME_CONFIG_SHA=$(python3 "$checkout/deploy/scripts/release-manifest.py" config-digest "$bundle" "$checkout")
+```
+
+Create a protected backup directory on approved encrypted storage. The MongoDB data and certificate backup are sensitive. The example captures the active database and release pointers without replacing volumes. Use the deployment's consistent backup procedure or an approved maintenance window when a point-in-time cross-collection snapshot is required.
+
+```bash
+umask 077
+backup="/home/ubuntu/backups/smartcare-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$backup"
+docker exec smartcare-mongodb sh -c 'exec mongodump --archive --gzip --authenticationDatabase admin --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" --db smartcare' > "$backup/mongo.archive.gz"
+gzip -t "$backup/mongo.archive.gz"
+sudo tar -czf "$backup/host-state.tar.gz" -C / srv/smartcare/tls srv/smartcare/secrets srv/smartcare/smartcare.env etc/letsencrypt
+sudo chmod 0600 "$backup/host-state.tar.gz"
+printf '%s\n' "$old_pair" "$old_api" "$old_iam" > "$backup/releases.txt"
+(cd "$backup" && sudo sha256sum mongo.archive.gz host-state.tar.gz releases.txt > SHA256SUMS)
+```
+
+The integration requires the existing API role's index and update permissions on `measurements`. Its new partial index contains only pending notifications. Existing records without the marker remain valid. The WAR script validates the bundle, verifies the endpoints and restores compatible prior WARs on failure.
+
+```bash
+test "$(id -un)" = ubuntu
+compose=(docker compose --env-file "$checkout/deploy/versions.env" \
+  --env-file "$data/smartcare.env" -f "$checkout/deploy/docker-compose.yml")
+"${compose[@]}" config --quiet
+"${compose[@]}" up -d --no-build --force-recreate wildfly wildfly-iam mongodb mosquitto detector
+SMARTCARE_DATA_DIR="$data" SMARTCARE_RUNTIME_ROOT="$checkout" \
+  SMARTCARE_PUBLIC_HOST=smartcare-health.me EXPECTED_SHA="$sha" \
+  "$checkout/deploy/scripts/deploy-release.sh" "$bundle"
+"$checkout/deploy/scripts/verify-public.sh" smartcare-health.me
+docker stats --no-stream smartcare-wildfly smartcare-wildfly-iam smartcare-mongodb smartcare-mosquitto smartcare-detector
+```
+
+Re-creating containers to apply an approved Compose or worker-image change can briefly interrupt ingress. Stage such changes separately in an approved maintenance window, preserve existing volumes, and use only the CI-verified runtime manifest and image archive.
+
+## Certificate renewal
+
+The versioned issuance script registers an executable hook through `/usr/bin/env` so Certbot can parse the command. The installer compares the served fingerprint and restores the previous keystore on a failed reload or verification. Verify the configured lineage and dry-run in staging after changing a registered hook. The handover records a successful production dry-run with the corrected hook.
+
+```bash
+sudo certbot renew --dry-run --run-deploy-hooks
+```
+
+## Rollback
+
+The release installer preserves SHA-addressed bundles and points `releases/current-api` and `releases/current-iam` to the verified versions. Restore the exact previous runtime checkout and image archive first so its runtime manifest passes verification; preserve live data and the two-JVM layout. Reinstall the previous verified pair to roll back the application. If API and IAM previously ran different compatible releases, use the saved component SHAs and verify the contract version before restoring them individually with `--only`. Separately restore the approved prior Compose definition if its environment changed.
+
+```bash
+rollback_checkout=/home/ubuntu/releases/source-$old_pair
+SMARTCARE_DATA_DIR="$data" SMARTCARE_RUNTIME_ROOT="$rollback_checkout" \
+  SMARTCARE_PUBLIC_HOST=smartcare-health.me EXPECTED_SHA="$old_pair" \
+  "$rollback_checkout/deploy/scripts/deploy-release.sh" "$data/releases/$old_pair"
+"$checkout/deploy/scripts/verify-public.sh" smartcare-health.me
+```
+
+## ML activation and resource checks
+
+The rule-only limits total 2,560 MiB. The ML profile adds 768 MiB, leaving about 768 MiB on a 4 GiB host before workloads exceed the published caps. Measure idle and p95 memory, swap, CPU and API latency under concurrent ingestion and portal traffic on an equivalent staging host. Test failure and rollback, including outbox backlog drain and ML reconnect pressure. Use a larger instance or a privately connected off-host worker if the measured workload cannot keep safe headroom. Training and MLflow run off-host.
+
+On approved staging, an operator exports an explicit validated registry version and stores its bundle in a new, read-only release directory. Export the directory, version and manifest SHA as `SMARTCARE_ML_MODEL_DIR`, `SMARTCARE_MODEL_VERSION` and `SMARTCARE_MODEL_MANIFEST_SHA256`. Keep an authenticated record of the previous pins.
+
+```bash
+compose_ml=(docker compose --env-file "$checkout/deploy/versions.env" \
+  --env-file "$data/smartcare.env" -f "$checkout/deploy/docker-compose.yml" \
+  -f "$checkout/deploy/compose.ml-release.yml" --profile ml)
+"${compose_ml[@]}" config --quiet
+"${compose_ml[@]}" up -d --no-build --wait ml-api ml-consumer
+docker exec smartcare-ml-api python -c 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:8001/health/ready", timeout=3).read().decode())'
+"${compose_ml[@]}" stats --no-stream
+```
+
+To revert just the model, restore the previous three pins, then recreate only the inference API with `"${compose_ml[@]}" up -d --no-deps --force-recreate --wait ml-api`. The worker will retry against the private inference endpoint. To suspend scoring, stop `ml-consumer` and `ml-api`. Use [the MLOps runbook](../docs/iot/mlops.md) for registry approval, benchmark evidence and monitoring.
+
+## Web Push operations
+
+The main baseline described by this checkpoint uses one WildFly JVM. This branch's
+two-JVM release runbook above is the integration target; Web Push belongs on its API JVM.
+## Historical single-JVM deployment procedure
+
+The instructions in this section describe the single-JVM baseline on `main` before this
+two-JVM integration. They are retained for migration context only; do not use them to deploy
+or roll back the current two-JVM release. Follow the runbook above and its runtime manifest.
 
 The release candidate uses one WildFly JVM and two WARs in
 `deploy/docker-compose.yml`. Undertow listens on host ports 80 and 443. Elytron
@@ -129,7 +252,6 @@ production activation. For model rollback, restore the previous approved
 pins and recreate the private scorer with `up -d --no-deps --force-recreate ml-api`
 through the same Compose wrapper. If approval or compatibility is uncertain,
 stop `ml-consumer` and `ml-api`. Keep the rule detector running.
-
 ## Optional Task 07B backend
 
 Compose forwards `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` and
@@ -138,12 +260,12 @@ needs no push or production credentials. Keys use unpadded base64url: an uncompr
 P-256 public point and a 32-byte private scalar. Deployment supplies a monitored team contact
 URI for VAPID_SUBJECT; no address is provided by this repository. Never commit actual keys.
 
-See [ADR-0016](../docs/decisions/ADR-0016-web-push.md) for defaults, failure behavior, limits and
-the Task 03 Mongo privilege prerequisite. When Task 03 merges, carry these variables onto the
-edge/API JVM only and add the subscription collection grant before running its schema initializer.
-The IAM JVM needs neither VAPID keys nor subscription access. The API needs outbound HTTPS to
-the configured public push services. Do not enable a browser-facing feature until its frontend
-and real-browser checks are complete.
+See [ADR-0016](../docs/decisions/ADR-0016-web-push.md) for defaults, failure behavior and limits.
+On the two-JVM integration, carry these variables onto the edge/API JVM only; its `smartcareApi`
+role includes the subscription collection grant required by the schema initializer. The IAM JVM
+needs neither VAPID keys nor subscription access. The API needs outbound HTTPS to the configured
+public push services. Do not enable a browser-facing feature until its frontend and real-browser
+checks are complete.
 
 ## Owner-only key generation
 
@@ -186,17 +308,16 @@ The queue holds 1,000 alert IDs in memory: one managed worker, three total attem
 TTL 3,600 seconds. There is no durable outbox. Pending pushes can be lost on restart or
 overflow; the stored alert remains available on the alerts page. Replays do not re-enqueue.
 
-## Integration gates
+## Integration gates (checkpoint recorded 2026-12-07)
 
-Task 03 remains unmerged at the 2026-12-07 remote check. Forward the four variables and any
-CI test trust only to its API container when integrating. IAM needs neither VAPID keys nor
-subscription access. Preserve its `user_directory` projection and add the subscription
-schema/CRUD/index grants to `smartcareApi` and its privilege tests before deployment.
+Task 03 was unmerged at the 2026-12-07 remote check; it has since been integrated into the
+two-JVM branch above. Keep the four variables and any CI test trust only on the API container.
+IAM needs neither VAPID keys nor subscription access. Preserve the `user_directory` projection
+and ensure the subscription schema/CRUD/index grants are present for `smartcareApi` before
+deployment.
 
-Keep the PR draft until Task 07 merges. Rebase unpublished feature history on current main,
-adapt the single first-insert hook and rerun affected checks. Never force-push or rewrite
-published history: if publication precedes that gate, coordinate a fresh branch and replacement
-draft with the team. The team handles the merge.
+Task 07B has since merged into main in PR #23. Its original integration note was to adapt the
+single first-insert hook and rerun affected checks without rewriting published history.
 
 ## Disposable release smoke
 

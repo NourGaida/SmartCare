@@ -46,5 +46,27 @@
             <version>${resteasy.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- The IAM-API contract tests from core, run against this WAR's classpath. -->
+        <dependency>
+            <groupId>com.smartcare</groupId>
+            <artifactId>core</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <dependenciesToScan>
+                        <dependency>com.smartcare:core</dependency>
+                    </dependenciesToScan>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 </project>

@@ -16,6 +16,7 @@ import com.smartcare.api.persistence.MeasurementRepository;
 import com.smartcare.api.persistence.SchemaInitializer;
 import com.smartcare.api.security.SecurityFilter;
 import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.core.persistence.UserDirectory;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import jakarta.json.Json;
 import jakarta.json.JsonObject;
@@ -94,6 +95,7 @@ class BoundedReadsTest {
         };
         SchemaInitializer schema = new SchemaInitializer(provider);
         schema.ensureReady();
+        UserDirectory.ensure(database); // IAM's view in production; the API reads names from it
         measurements = new MeasurementRepository(provider, schema, null, null);
         care = new CareResource(new CareRepository(database), measurements, new AlertRepository(database), null,
                 new AuditTrail(database));

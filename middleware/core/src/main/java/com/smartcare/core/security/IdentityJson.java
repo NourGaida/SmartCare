@@ -11,10 +11,22 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Optional;
 
-/** JSON form of the introspection response exchanged between IAM and API. */
+/**
+ * JSON documents of the introspection contract (v1, {@link SecurityContract#CONTRACT_VERSION}).
+ * Both readers are tolerant: unknown fields are ignored, so a later IAM may add fields without
+ * breaking an older API. Changes are additive only.
+ */
 public final class IdentityJson {
 
+    /** The only field of the introspection request: the raw session cookie value. */
+    public static final String SESSION_ID = "sessionId";
+
     private IdentityJson() {
+    }
+
+    /** The introspection request the API sends: {@code {"sessionId": "..."}}. */
+    public static String request(String sessionId) {
+        return Json.createObjectBuilder().add(SESSION_ID, sessionId).build().toString();
     }
 
     public static String active(AuthenticatedIdentity identity) {

@@ -9,10 +9,11 @@ import sys
 from pathlib import Path
 
 
-ARCHITECTURE = "wildfly-one-jvm-two-war"
+ARCHITECTURE = "wildfly-two-jvm-two-war"
 ARTIFACTS = ("api-1.0.war", "iam-1.0.war", "core-1.0.jar")
 SERVICES = {
     "wildfly": "smartcare-wildfly",
+    "wildfly-iam": "smartcare-wildfly-iam",
     "mongodb": "smartcare-mongodb",
     "mosquitto": "smartcare-mosquitto",
     "detector": "smartcare-detector",
@@ -24,9 +25,14 @@ RUNTIME_FILES = (
     "deploy/versions.env",
     "deploy/wildfly/Dockerfile",
     "deploy/wildfly/entrypoint.sh",
-    "deploy/wildfly/smartcare-native.cli",
+    "deploy/wildfly/edge.cli",
+    "deploy/wildfly/iam.cli",
     "deploy/detector/Dockerfile",
     "deploy/mongo/01-create-app-user.js",
+    "deploy/mongo/02-smartcare-accounts.js",
+    "deploy/mongo/audit-events.json",
+    "deploy/mongo/smartcare-roles.json",
+    "deploy/mongo/user-directory.json",
     "deploy/mosquitto/acl",
     "deploy/mosquitto/mosquitto.conf",
 )
@@ -117,9 +123,9 @@ def verify(bundle, root):
             raise ValueError(f"{key} was started without the verified configuration digest")
     running = subprocess.check_output(["docker", "ps", "--format", "{{.Names}}"], text=True).splitlines()
     if locked.get("model", {}).get("activation") != "disabled" or any(
-        name in running for name in (*OPTIONAL_SERVICES.values(), "smartcare-wildfly-iam")
+        name in running for name in OPTIONAL_SERVICES.values()
     ):
-        raise ValueError("stop the optional ML or separate IAM runtime before deploying this baseline")
+        raise ValueError("stop the optional ML runtime before deploying this baseline")
 
 
 def main():

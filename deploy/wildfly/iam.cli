@@ -1,0 +1,33 @@
+# SmartCare IAM JVM ("wildfly-iam" in Compose): no published port, no TLS.
+# Operations only: the Dockerfile wraps base.cli + this file in one batch against an embedded
+# server and writes standalone-iam.xml at image build time.
+#
+# It is reached over private Docker networks only. The scope's deployment view allows HTTP
+# there ("HTTP on the private host network requires network isolation; use TLS if services
+# cross hosts"), and Compose puts this JVM on the "iam" and "data" networks only.
+#
+#   8080  browser traffic, which always arrives through the edge's reverse proxy
+#   8081  session introspection for the API JVM, and nothing else
+
+# No TLS listener in this JVM.
+/subsystem=undertow/server=default-server/https-listener=https:remove
+
+# 8080: the edge replaces every X-Forwarded-* header, so trusting them here gives IAM the real
+# client address (login throttling is per client IP) and the "https" scheme.
+/subsystem=undertow/server=default-server/http-listener=default:write-attribute(name=proxy-address-forwarding, value=true)
+
+# 8081: the internal listener. It never trusts X-Forwarded-* headers.
+/socket-binding-group=standard-sockets/socket-binding=iam-internal:add(port=8081)
+/subsystem=undertow/server=default-server/http-listener=internal:add(socket-binding=iam-internal, proxy-address-forwarding=false)
+
+# The internal API answers on 8081 only, and 8081 answers nothing else. IntrospectionResource
+# checks the port again.
+/subsystem=undertow/configuration=filter/expression-filter=iam-internal-on-8081-only:add(expression="response-code(404)")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=iam-internal-on-8081-only:add(predicate="path-prefix('/iam/api/internal') and not regex(pattern='8081', value=%p, full-match=true)", priority=1)
+/subsystem=undertow/configuration=filter/expression-filter=iam-8081-internal-only:add(expression="response-code(404)")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=iam-8081-internal-only:add(predicate="regex(pattern='8081', value=%p, full-match=true) and not path-prefix('/iam/api/internal')", priority=2)
+# On 8080, X-Forwarded-Port rewrites the port that %p reports, so the port alone proves
+# nothing there. The API JVM calls 8081 directly and never sends X-Forwarded-* headers;
+# the edge proxy always sends them. Any internal request that carries one is refused.
+/subsystem=undertow/configuration=filter/expression-filter=iam-internal-not-proxied:add(expression="response-code(404)")
+/subsystem=undertow/server=default-server/host=default-host/filter-ref=iam-internal-not-proxied:add(predicate="path-prefix('/iam/api/internal') and (exists('%{i,X-Forwarded-For}') or exists('%{i,X-Forwarded-Port}') or exists('%{i,X-Forwarded-Host}') or exists('%{i,X-Forwarded-Proto}') or exists('%{i,Forwarded}'))", priority=3)

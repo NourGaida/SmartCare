@@ -5,6 +5,26 @@
 **Historical entries below:** 2026-12-01.
 **Environment:** Windows 11, JDK 25 (Amazon Corretto 25.0.5), Maven 3.10, Node 22.17, Python 3.13; local MongoDB + Mosquitto containers already running (not started/recreated by this work).
 
+## Integration progress · 2026-12-07
+
+Branch `feat/mlops-production-hardening` starts at deployed two-JVM SHA `026de74` and includes merged TASK 04 changes. Public health returned HTTP 200 and an unauthenticated prediction request returned 401. The deployment handover supplies the production TLS and renewal evidence. [Baseline audit](mlops-audit.md)
+
+| Phase | Status | Evidence |
+| --- | --- | --- |
+| 0. Audit and baseline | IMPLEMENTED AND TESTED | GitHub refs refreshed, PR #23 overlap reviewed, issue #12 listed open and local suites inventoried. |
+| 1. Production consolidation | IMPLEMENTED AND TESTED | Deployed Git ancestry preserved. Certbot hook construction and keystore restoration verified with shell mocks. |
+| 2. Reproducible data | IMPLEMENTED AND TESTED | Synthetic regeneration and all 53 official BIDMC checksums confirmed. Recording partitions and feature parity tested. |
+| 3. Tracking and lifecycle | IMPLEMENTED AND TESTED | SQLite MLflow tracking, digest verification, gates, alias rollback and export exercised. |
+| 4. Comparison | IMPLEMENTED AND TESTED | Five algorithms evaluated separately on synthetic and BIDMC test partitions. BIDMC supports exploratory score diagnostics. |
+| 5. Reliable serving | IMPLEMENTED AND TESTED | Worker failure tests, Mongo outbox restart test and Java MQTT reconnection test. |
+| 6. Monitoring | IMPLEMENTED BUT NOT FULLY TESTED | Private counters and PSI tests pass. Dashboard runtime verification is a staging gate. |
+| 7. Portal integration | IMPLEMENTED AND TESTED | Native two-JVM smoke, real Mongo authorization matrix, model-status probe and frontend cache controls exercised. |
+| 8. Release verification | IMPLEMENTED BUT NOT FULLY TESTED | Native staging passed. The release report records the remaining container-security, hosted CI and production gates. |
+
+[Release report](mlops-release-report.md) · [ML operations](iot/mlops.md) · [Deployment runbook](../deploy/README.md)
+
+## Historical implementation status
+
 ## Task 07B checkpoint (2026-12-07)
 
 Branch `feat/web-push`, current main baseline `2c84e14`. The metadata above and the phase

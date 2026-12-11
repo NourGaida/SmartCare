@@ -40,4 +40,43 @@
             <artifactId>junit-jupiter</artifactId>
         </dependency>
     </dependencies>
+
+    <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <!-- MongoDB definitions owned by the deployment: one copy, read by the init and
+                 account scripts (mongosh) and by AuditCollection and UserDirectory (Java). -->
+            <resource>
+                <directory>${project.basedir}/../../deploy/mongo</directory>
+                <targetPath>com/smartcare/core/mongo</targetPath>
+                <includes>
+                    <include>audit-events.json</include>
+                    <include>user-directory.json</include>
+                </includes>
+            </resource>
+        </resources>
+        <plugins>
+            <!-- core-1.0-tests.jar carries the IAM-API contract tests only; both WARs run them
+                 against their own classpath (surefire dependenciesToScan, ADR-0016). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>contract-tests</id>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>com/smartcare/core/contract/**</include>
+                            </includes>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>

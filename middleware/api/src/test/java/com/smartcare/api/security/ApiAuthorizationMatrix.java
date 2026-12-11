@@ -18,6 +18,8 @@ final class ApiAuthorizationMatrix {
     enum Access {
         /** Served to anonymous callers; the body never carries patient data; not audited. */
         PUBLIC,
+        /** Shared operational status for authenticated portal sessions. */
+        AUTHENTICATED,
         /** Any authenticated account; ownership is always the caller's userId. */
         SESSION,
         /** The patient's own data (/me): the session alone chooses the patient. */
@@ -122,7 +124,7 @@ final class ApiAuthorizationMatrix {
             self("GET me/measurements", "measurements.read", Owner::deviceId, Audit.REFUSALS),
             self("GET me/measurements/export", "measurements.export", Owner::deviceId, Audit.EVERY_CALL),
             assigned("GET patients/{patientId}/predictions", "predictions.read", Owner::predictionId),
-            new Route("GET ml/model-status", Access.SESSION, 200, owner -> none(), null,
+            new Route("GET ml/model-status", Access.AUTHENTICATED, 200, owner -> none(), null,
                     List.of(), null, Audit.NONE),
             self("GET me/predictions", "predictions.read", Owner::predictionId, Audit.REFUSALS));
 

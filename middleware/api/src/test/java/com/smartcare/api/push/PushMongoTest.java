@@ -4,6 +4,7 @@ import com.mongodb.*;
 import com.mongodb.client.*;
 import com.smartcare.api.persistence.*;
 import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.core.persistence.UserDirectory;
 import org.bson.Document;
 import org.junit.jupiter.api.*;
 import java.time.Instant;
@@ -71,6 +72,7 @@ class PushMongoTest {
         var users = database.getCollection("users");
         users.insertMany(List.of(user("patient", "PATIENT", true), user("assigned", "PROFESSIONAL", true),
                 user("inactive", "PROFESSIONAL", false), user("wrong-role", "ADMIN", true), user("other", "PROFESSIONAL", true)));
+        UserDirectory.ensure(database);
         var assignments = database.getCollection("assignments");
         for (String professional : List.of("assigned", "inactive", "wrong-role")) assignments.insertOne(
                 new Document("professionalId", professional).append("patientId", "patient").append("createdAt", new Date()));

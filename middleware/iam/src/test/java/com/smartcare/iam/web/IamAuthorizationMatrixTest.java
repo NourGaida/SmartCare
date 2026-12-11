@@ -9,7 +9,7 @@ import com.smartcare.core.audit.AuditCollection;
 import com.smartcare.core.persistence.MongoProvider;
 import com.smartcare.core.security.Roles;
 import com.smartcare.core.security.SecurityContract;
-import com.smartcare.core.security.ServiceToken;
+import com.smartcare.core.security.ServiceTokenSource;
 import com.smartcare.core.web.RequestContext;
 import com.smartcare.iam.audit.AuditTrail;
 import com.smartcare.iam.auth.AuthService;
@@ -176,19 +176,20 @@ class IamAuthorizationMatrixTest {
         expect(session, "patient A", Req.anonymous().session(a.sessionId()), 200, A.get(0), with(B, b.csrfToken()), null);
         expect(session, "patient B", Req.anonymous().session(b.sessionId()), 200, B.get(0), with(A, a.csrfToken()), null);
 
-        String introspect = "POST internal/sessions/introspect";
         String asksForA = "{\"sessionId\":\"" + a.sessionId() + "\"}";
-        expect(introspect, "anonymous, no service token", Req.anonymous().body(asksForA), 401, null, both(), null);
-        expect(introspect, "wrong service token", Req.anonymous().body(asksForA)
-                .header(SecurityContract.SERVICE_TOKEN_HEADER, "wrong-" + SERVICE_TOKEN), 401, null, both(), null);
-        expect(introspect, "A's session cookie, no service token", Req.anonymous().session(a.sessionId()).body(asksForA),
-                401, null, both(), null);
-        expect(introspect, "service token from a non-loopback address", Req.anonymous().body(asksForA).from(REMOTE)
-                .header(SecurityContract.SERVICE_TOKEN_HEADER, SERVICE_TOKEN), 404, null, both(), null);
-        expect(introspect, "service token, A's session", Req.anonymous().body(asksForA)
-                .header(SecurityContract.SERVICE_TOKEN_HEADER, SERVICE_TOKEN), 200, A.get(0), B, null);
-        expect(introspect, "service token, unknown session", Req.anonymous().body("{\"sessionId\":\"not-a-session\"}")
-                .header(SecurityContract.SERVICE_TOKEN_HEADER, SERVICE_TOKEN), 200, "\"active\":false", both(), null);
+        for (String introspect : List.of("POST internal/v1/sessions/introspect", "POST internal/sessions/introspect")) {
+            expect(introspect, "anonymous, no service token", Req.anonymous().body(asksForA), 401, null, both(), null);
+            expect(introspect, "wrong service token", Req.anonymous().body(asksForA)
+                    .header(SecurityContract.SERVICE_TOKEN_HEADER, "wrong-" + SERVICE_TOKEN), 401, null, both(), null);
+            expect(introspect, "A's session cookie, no service token", Req.anonymous().session(a.sessionId()).body(asksForA),
+                    401, null, both(), null);
+            expect(introspect, "service token from a non-loopback address", Req.anonymous().body(asksForA).from(REMOTE)
+                    .header(SecurityContract.SERVICE_TOKEN_HEADER, SERVICE_TOKEN), 404, null, both(), null);
+            expect(introspect, "service token, A's session", Req.anonymous().body(asksForA)
+                    .header(SecurityContract.SERVICE_TOKEN_HEADER, SERVICE_TOKEN), 200, A.get(0), B, null);
+            expect(introspect, "service token, unknown session", Req.anonymous().body("{\"sessionId\":\"not-a-session\"}")
+                    .header(SecurityContract.SERVICE_TOKEN_HEADER, SERVICE_TOKEN), 200, "\"active\":false", both(), null);
+        }
 
         expect("GET health", "anonymous", Req.anonymous(), 200, null, both(), null);
         expect("GET health/ready", "anonymous", Req.anonymous(), 200, null, both(), null);
@@ -386,8 +387,8 @@ class IamAuthorizationMatrixTest {
         health.schema = new IdentitySchemaInitializer(database);
         IntrospectionResource introspection = new IntrospectionResource();
         introspection.identities = identities;
-        introspection.serviceToken = ServiceToken.of(SERVICE_TOKEN);
-        introspection.loopbackOnly = true;
+        introspection.serviceTokens = ServiceTokenSource.fixed(SERVICE_TOKEN, null);
+        introspection.internalPort = null; // one-JVM rule here; the two-JVM rule is in IntrospectionResourceTest
         for (Object resource : List.of(auth, session, health, introspection)) {
             resources.put(resource.getClass(), resource);
         }

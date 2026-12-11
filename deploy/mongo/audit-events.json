@@ -1,0 +1,49 @@
+{
+  "collection": "audit_events",
+  "validationLevel": "strict",
+  "validationAction": "error",
+  "validator": {
+    "$jsonSchema": {
+      "bsonType": "object",
+      "required": ["_id", "at", "requestId", "service", "actor", "client", "action", "target", "outcome", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "_id": { "bsonType": "string" },
+        "at": { "bsonType": "date" },
+        "requestId": {
+          "bsonType": "string",
+          "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$"
+        },
+        "service": { "enum": ["api", "iam"] },
+        "actor": {
+          "bsonType": "object",
+          "required": ["userId", "role"],
+          "additionalProperties": false,
+          "properties": {
+            "userId": { "bsonType": ["string", "null"] },
+            "role": { "enum": ["PATIENT", "PROFESSIONAL", "ADMIN", null] }
+          }
+        },
+        "client": { "bsonType": "string", "maxLength": 32 },
+        "action": { "bsonType": "string", "pattern": "^[a-z]+(\\.[a-z]+)+$" },
+        "target": {
+          "bsonType": "object",
+          "required": ["type", "id", "patientId"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "bsonType": "string" },
+            "id": { "bsonType": ["string", "null"] },
+            "patientId": { "bsonType": ["string", "null"] }
+          }
+        },
+        "outcome": { "enum": ["allowed", "denied", "error"] },
+        "status": { "bsonType": "int", "minimum": 100, "maximum": 599 }
+      }
+    }
+  },
+  "indexes": [
+    { "key": { "at": -1 }, "name": "ix_audit_at" },
+    { "key": { "actor.userId": 1, "at": -1 }, "name": "ix_audit_actor_at" },
+    { "key": { "target.patientId": 1, "at": -1 }, "name": "ix_audit_patient_at" }
+  ]
+}

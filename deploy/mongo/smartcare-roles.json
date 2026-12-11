@@ -1,0 +1,35 @@
+{
+  "database": "smartcare",
+  "comment": "One least-privilege MongoDB account per WildFly JVM (TASK 03, ADR-0017). Applied by 02-smartcare-accounts.js (fresh volume) and deploy/scripts/mongo-accounts.sh (existing server). audit_events: insert only for both; its collection, validator and indexes belong to the deployment (admin), never to an application account.",
+  "roles": [
+    {
+      "role": "smartcareIam",
+      "privileges": [
+        { "collection": "users", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "sessions", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "login_attempts", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "user_directory", "actions": ["createCollection", "collMod", "find"] },
+        { "collection": "audit_events", "actions": ["insert"] }
+      ]
+    },
+    {
+      "role": "smartcareApi",
+      "privileges": [
+        { "collection": "measurements", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "devices", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "device_ownership", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "assignments", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "ml_predictions", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "alerts", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "simulation_runs", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "push_subscriptions", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "user_directory", "actions": ["find"] },
+        { "collection": "audit_events", "actions": ["insert"] }
+      ]
+    }
+  ],
+  "users": [
+    { "user": "smartcare-iam", "passwordEnv": "MONGO_IAM_PASSWORD", "role": "smartcareIam" },
+    { "user": "smartcare-api", "passwordEnv": "MONGO_API_PASSWORD", "role": "smartcareApi" }
+  ]
+}

@@ -1,0 +1,12 @@
+# Shared by both SmartCare WildFly JVMs (edge + API, and IAM). Operations only: the Dockerfile
+# runs base.cli followed by the role file (edge.cli or iam.cli) in one batch, once per role.
+
+# --- Deployments: stable, explicit, survive container re-creation --------------------------
+# Release tooling writes smartcare-api.war or smartcare-iam.war plus a .dodeploy marker into
+# the JVM's own mounted deployments directory; nothing is auto-deployed by accident.
+/subsystem=deployment-scanner/scanner=default:write-attribute(name=auto-deploy-zipped, value=false)
+/subsystem=deployment-scanner/scanner=default:write-attribute(name=scan-interval, value=2000)
+/subsystem=deployment-scanner/scanner=default:write-attribute(name=deployment-timeout, value=300)
+
+# Neither JVM serves WildFly's welcome page.
+/subsystem=undertow/server=default-server/host=default-host/location=\/:remove

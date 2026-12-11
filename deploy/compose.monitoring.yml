@@ -10,7 +10,7 @@ services:
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/api-targets.yml:/etc/prometheus/api-targets.yml:ro
-    networks: [backend, monitoring]
+    networks: [ml, mqtt, monitoring]
     mem_limit: 192m
   blackbox:
     profiles: [monitoring]

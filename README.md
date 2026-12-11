@@ -56,7 +56,7 @@ The backend is split into two independently deployed WARs over one shared librar
 
 ### Services at runtime
 
-The release candidate follows the current `main` topology. One WildFly JVM hosts the API and IAM WARs. Undertow receives public HTTP and HTTPS directly, and Elytron uses the managed PKCS#12 certificate. MongoDB, Mosquitto, management, and ML services remain private. Experimental ML uses an optional Compose profile. The December 7 report records a separate two-JVM staging topology. [Deployment runbook](deploy/README.md)
+This release candidate uses independent Edge/API and IAM WildFly JVMs. Undertow and Elytron serve native HTTPS at `smartcare-health.me`; MongoDB, Mosquitto, management and IAM introspection use private interfaces. The production handover records Let's Encrypt, SSL Labs A+, DNSSEC, CAA and HSTS for the deployed baseline. Experimental ML uses an optional Compose profile. [Deployment runbook](deploy/README.md)
 
 ```mermaid
 flowchart LR
@@ -65,9 +65,9 @@ flowchart LR
     Hardware["ESP32 + MAX30102 (planned)"]
 
     subgraph Host["Compose host"]
-        subgraph WildFly["WildFly 42.0.1 · JDK 25 · Undertow/Elytron"]
-            API["api-1.0.war · /smartcare<br/>PWAs, care, MQTT"]
-            IAM["iam-1.0.war · /iam<br/>sign-in and sessions"]
+        subgraph WildFly["Two WildFly 42.0.1 JVMs · JDK 25"]
+            API["Edge/API JVM · public HTTPS<br/>api-1.0.war · PWAs, care, MQTT"]
+            IAM["IAM JVM · private network<br/>iam-1.0.war · sign-in and sessions"]
             API -->|"session introspection<br/>with service token"| IAM
         end
         MQ[("Mosquitto<br/>per-identity ACL")]
@@ -92,7 +92,7 @@ flowchart LR
     Consumer -.->|"ml/predictions"| MQ
 ```
 
-The API validates raw measurements, resolves the stored owner, and deduplicates the MongoDB write. Pending publication is recorded with the insert and cleared after MQTT acknowledgement. A dedicated broker session acknowledges experimental predictions after MongoDB writes them with journal acknowledgement. IAM authenticates portal sessions before the API serves private data. [Retired Node-RED flow](docs/archive/node-red-gateway/)
+The API validates simulator messages, resolves the stored owner and deduplicates MongoDB writes. Pending publication is recorded with each measurement insert and cleared after MQTT acknowledgement. A dedicated broker session acknowledges experimental predictions only after their journaled MongoDB writes; independent rule and shadow ML consumers publish their results for storage. The edge forwards sign-in to IAM and verifies sessions before serving private data. [Retired Node-RED flow](docs/archive/node-red-gateway/)
 
 ### From code to deployment
 
@@ -363,7 +363,7 @@ The simulator guide lists the remaining scenarios and their expected output. [Si
 mvn -f middleware/pom.xml clean package
 ```
 
-This builds the core JAR and both WARs. The connected Windows profile and this release candidate use one WildFly JVM with separate application contexts. [Local middleware guide](middleware/README.md) · [Production release procedure](deploy/README.md)
+This builds the core JAR and both WARs. The Windows connected profile uses one local WildFly. Production runs independent JVMs with per-JVM credentials and token files. [Local middleware guide](middleware/README.md) · [Production release procedure](deploy/README.md)
 
 ### 4. Production stack
 

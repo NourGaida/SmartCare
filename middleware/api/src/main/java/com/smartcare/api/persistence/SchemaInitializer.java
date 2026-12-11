@@ -35,11 +35,12 @@ public class SchemaInitializer {
     private static final int INDEX_NOT_FOUND = 27;
 
     // API owns these collections. The users collection belongs to IAM
-    // (IdentitySchemaInitializer); API only reads patient names from it.
+    // (IdentitySchemaInitializer); API reads patient names from the user_directory view only,
+    // which IAM and the deployment create (UserDirectory, ADR-0017).
     public static final String MEASUREMENTS = CollectionNames.MEASUREMENTS;
     public static final String DEVICES = CollectionNames.DEVICES;
     public static final String DEVICE_OWNERSHIP = CollectionNames.DEVICE_OWNERSHIP;
-    public static final String USERS = CollectionNames.USERS;
+    public static final String USER_DIRECTORY = CollectionNames.USER_DIRECTORY;
     public static final String ASSIGNMENTS = CollectionNames.ASSIGNMENTS;
     public static final String ML_PREDICTIONS = CollectionNames.ML_PREDICTIONS;
     public static final String ALERTS = AlertRepository.COLLECTION;
@@ -103,6 +104,7 @@ public class SchemaInitializer {
                     new IndexModel(new Document("userId", 1), new IndexOptions().name("ix_push_user"))));
             ensureIndexes(database.getCollection(ALERTS), ALERTS, alertsIndexes());
             // Both WARs write audit_events (insert only); both make sure it exists (ADR-0015).
+            // In production the deployment creates it and this only checks it (ADR-0017).
             AuditCollection.ensure(database);
             for (String[] replaced : REPLACED_INDEXES) {
                 dropIndexIfPresent(database.getCollection(replaced[0]), replaced[1]);

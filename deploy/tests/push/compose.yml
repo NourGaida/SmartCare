@@ -16,7 +16,7 @@ services:
       - ./tests/push/fake-push.mjs:/test/fake-push.mjs:ro
       - ${PUSH_CI_DIR:?CI temporary fixture directory}:/fixture
     networks:
-      backend:
+      edge:
         aliases: [push-ci.smartcare.test]
     healthcheck:
       test: [CMD, node, -e, "require('https').get('https://push-ci.smartcare.test/health',{ca:require('fs').readFileSync('/fixture/server.crt')},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]

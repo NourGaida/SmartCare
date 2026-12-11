@@ -54,6 +54,18 @@ class ReleaseManifestTest(unittest.TestCase):
     def test_exact_runtime_passes(self):
         self.verify()
 
+    def test_separate_iam_runtime_is_required(self):
+        def iam_stopped(name, field):
+            if name == "smartcare-wildfly-iam" and field == "{{.State.Running}}":
+                return "false"
+            return self.container(name, field)
+
+        with patch.object(release_manifest, "inspect", side_effect=iam_stopped), patch.object(
+            release_manifest.subprocess, "check_output", return_value=""
+        ):
+            with self.assertRaisesRegex(ValueError, "wildfly-iam must run"):
+                release_manifest.verify(self.bundle, self.root)
+
     def test_mismatching_image_is_refused(self):
         self.image = "sha256:" + "3" * 64
         with self.assertRaisesRegex(ValueError, "must run the image"):

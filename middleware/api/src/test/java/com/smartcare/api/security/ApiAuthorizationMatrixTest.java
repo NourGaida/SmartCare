@@ -37,6 +37,7 @@ import com.smartcare.api.security.ApiDispatcher.Caller;
 import com.smartcare.api.security.ApiDispatcher.Result;
 import com.smartcare.core.audit.AuditCollection;
 import com.smartcare.core.persistence.MongoProvider;
+import com.smartcare.core.persistence.UserDirectory;
 import com.smartcare.core.security.AuthenticatedIdentity;
 import com.smartcare.core.security.Roles;
 import org.bson.Document;
@@ -127,6 +128,13 @@ class ApiAuthorizationMatrixTest {
         for (Route route : ApiAuthorizationMatrix.ROUTES) {
             switch (route.access()) {
                 case PUBLIC -> expect(route, "anonymous", ANONYMOUS, route.target().apply(A), route.ok(), null, both());
+                case AUTHENTICATED -> {
+                    Call target = route.target().apply(A);
+                    unauthenticated(route, target);
+                    for (Caller caller : List.of(PATIENT_A, PRO_P, ADMIN)) {
+                        expect(route, caller.label(), caller, target, route.ok(), "experimental", both());
+                    }
+                }
                 case SESSION -> session(route);
                 case PATIENT_SELF -> patientSelf(route);
                 case PROFESSIONAL_LIST -> professionalList(route);
@@ -340,6 +348,7 @@ class ApiAuthorizationMatrixTest {
         };
         schema = new SchemaInitializer(provider);
         schema.ensureReady();
+        UserDirectory.ensure(database); // IAM's view in production; the API reads names from it
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         user(A.patientId(), A.name(), Roles.PATIENT, now);
         user(B.patientId(), B.name(), Roles.PATIENT, now);

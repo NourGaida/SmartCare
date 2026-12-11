@@ -22,6 +22,11 @@ import static com.mongodb.client.model.Projections.include;
 import static com.mongodb.client.model.Projections.fields;
 import static com.mongodb.client.model.Sorts.ascending;
 
+/**
+ * Assignments, devices and patient names. Names and roles come from the read-only
+ * {@code user_directory} view (userId, displayName, role, active): the API's MongoDB account
+ * cannot read {@code users}, so password hashes and e-mail addresses stay out of this JVM.
+ */
 @ApplicationScoped
 public class CareRepository {
     private final MongoCollection<Document> assignments;
@@ -35,7 +40,7 @@ public class CareRepository {
     public CareRepository(MongoProvider provider) { this(provider.database()); }
 
     public CareRepository(MongoDatabase database) {
-        this(database.getCollection(SchemaInitializer.ASSIGNMENTS), database.getCollection(SchemaInitializer.USERS),
+        this(database.getCollection(SchemaInitializer.ASSIGNMENTS), database.getCollection(SchemaInitializer.USER_DIRECTORY),
                 database.getCollection(SchemaInitializer.DEVICES), database.getCollection(SchemaInitializer.DEVICE_OWNERSHIP));
     }
 
