@@ -17,17 +17,34 @@ for the TLS and release gates. Validation ran on those source changes.
 | Status | Check | Result |
 | --- | --- | --- |
 | FIXED AND TESTED | Java, MongoDB and MQTT | Maven verify on Java 25. Core 18, IAM 31 and API 161 passed. Zero skipped or failed. The broker test restarts the prediction subscriber after an unacknowledged transient write failure and requires successful redelivery. |
-| VERIFIED | Python, simulator, rule detection, model contracts, shadow behavior and broker policy | 151 passed, 23 subtests passed. The tested local environment used scikit-learn 1.9.1 and FastAPI 0.163.1. The host install of the complete pinned environment timed out. The staging worker uses the declared FastAPI runtime pin. |
-| VERIFIED | Frontend | 147 passed, including prediction markup and current Web Push service-worker cache coverage. The separate real-server-driver harness skipped all 15 scenarios because no configured `SMARTCARE_SERVER_DRIVER` was available. |
+| VERIFIED | Python, simulator, rule detection, model contracts, shadow behavior and broker policy | The pinned Linux environment (Python 3.13.18, scikit-learn 1.9.1 and FastAPI 0.165.0) passed 124 CI tests and 33 additional simulator, release-manifest and VAPID fixture tests. Ruff lint and format checks passed. |
+| VERIFIED | Frontend | 147 passed, including prediction markup and current Web Push service-worker cache coverage. The opt-in patient-history test passed over staging HTTPS with matching portal assets, recorded measurements, cookie logout and a forged-scope query. Patient CSV export returned 200 and anonymous export returned 401. The separate driver harness still skipped 15 scenarios because no configured `SMARTCARE_SERVER_DRIVER` was available. |
 | FIXED AND TESTED | Native WildFly, TLS and redirects | Both WARs report OK. The management CLI reports `smartcareSSC` on the native Undertow listener. The staging CA validates the SAN and chain under TLS 1.2 and 1.3. HTTP preserves path and query, HTTPS root uses the exact relative front-office location, and HTTPS returns HSTS. |
 | FIXED AND TESTED | Coordinated activation and rollback | Initial valid activation, byte-identical same-SHA verification and rollback of a partial, deliberately invalid API WAR succeeded in isolated staging. Initial activation with invalid TLS left no active release. |
 | FIXED AND TESTED | Certificate and CD regression fixtures | Shell parsing and controlled hook success, chain failure, missing SAN, reload failure, and served-fingerprint mismatch. Public health verifies a bounded final success and rejects a 503 even with HSTS. Five manifest tests cover the matching runtime and refusal of wrong images, config, WARs or ML activation. |
 | VERIFIED | CI and Compose configuration | Actionlint and production, monitoring and pinned-model Compose validation passed. Archive publishing and SSH CD remain hosted checks. |
 | VERIFIED | Isolated synthetic path | With ML off, authenticated MQTT reached MongoDB and produced one rule-detector episode. With ML on, the authorized read returned 14 distinct shadow predictions, the assigned professional read succeeded, and other scopes were rejected. Both portals and the static prediction module were served from the API WAR. |
 | VERIFIED | Model reproducibility | The deterministic synthetic fixture prepared 384 measurements and produced an Isolation Forest and rule MLflow run. The checked BIDMC 1.0.0 input yielded 25,492 measurements, 53 distinct recordings, and 17,611 / 3,816 / 3,687 windows across train / validation / test. The Isolation Forest experiment was rerun and tracked locally. The staged scorer served a synthetic bundle selected by an independent manifest digest. |
-| VERIFIED | Source scanning | Gitleaks reported zero findings on the staged source after verification of the two public RFC 8291 test vectors. The exception is limited to the generic-key rule, the exact values and the fixture paths. A different synthetic value in the same fixture was detected. No Gitlinks, deployment keys, private datasets, or generated outputs were in the new staged changes. |
-| BLOCKED | Image approval | Trivy found two critical and 29 high-severity OS findings in the Bookworm worker base. Both worker scans reported five high-severity Python findings at older package versions. The rebuilt image reports msgpack 1.2.3, setuptools 82.0.1 and urllib3 2.8.0 as installed, and `pip check` passed. The rescan still reports older versions and warns about third-party SBOM accuracy. Reconcile that evidence before clearing the package findings. WildFly's complete scan and OS-only retry timed out. A compatible, rescanned base and another native smoke are release gates. |
+| VERIFIED | Source scanning | Gitleaks reported zero findings on the staged source and scanned all 18 original commits with zero findings. The exception for two public RFC 8291 vectors is limited to the generic-key rule, the exact values and the fixture paths. A different synthetic value in the same fixture was detected. The new staged changes contained no Gitlinks, deployment keys, private datasets or generated outputs. |
+| BLOCKED | Image approval | Trivy scanned installed OS, Python and Java packages. The Debian 13 base removed the two critical Bookworm findings. Both patched worker filesystems reported 47 high-severity OS findings across 11 advisory IDs and zero high or critical Python findings. The WildFly filesystem scan reported zero high or critical findings in the OS and Java packages detected. Review remaining worker advisories before release. |
 | NOT VERIFIED | Host-side release, capacity and operations | Exact GitHub artifact rollout, Lightsail capacity under concurrent load, backup and restore on representative data, certificate renewal timer, physical device and real-provider Web Push delivery. |
+
+The worker build applies available Debian updates for glibc, OpenSSL and
+zstd and removes the runtime copy of pip, which contained the older vendored
+Python packages. The pinned Python environment was rechecked with
+`pip-audit` after updating setuptools from 82.0.1 to 84.1.0. It reported zero
+known vulnerabilities. The remaining 47 findings are package and advisory pairs.
+Several are shared across binaries from the same source package. For example,
+the tracker still lists the stable worker distribution as affected by
+util-linux CVE-2026-76642. CI scans the image IDs from the native smoke
+manifest and requires a passing scan before exporting those images.
+[Debian util-linux advisory](https://security-tracker.debian.org/tracker/CVE-2026-76642)
+
+Local evidence under `target/review-evidence/` includes
+`workers-trixie-reviewed.json`, `workers-ml-trixie-reviewed.json`,
+`wildfly-rootfs-review.json`, `python-trixie-audit-reviewed.json`,
+`pytest-trixie.xml`, `pytest-trixie-simulator.xml`, and the
+`trixie-stage/` synthetic end-to-end and patient-history checks.
 
 The experiment uses five-second windows and a one-second stride with
 recording-level partitioning, ten shared features and BIDMC validation p95.

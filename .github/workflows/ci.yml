@@ -283,25 +283,6 @@ jobs:
           SMARTCARE_GRAFANA_PASSWORD=ci-test-only docker compose --env-file deploy/versions.env --env-file ci.env \
             -f deploy/docker-compose.yml -f deploy/compose.monitoring.yml --profile ml --profile monitoring config --quiet
 
-      - name: Build the WildFly image (applies smartcare-native.cli to the real server)
-        run: docker build -f deploy/wildfly/Dockerfile --build-arg WILDFLY_IMAGE="$(grep '^WILDFLY_IMAGE=' deploy/versions.env | cut -d= -f2)" -t smartcare/wildfly-native:ci .
-
-      - name: Build the optional ML worker image and scan both runtime images
-        run: |
-          set -euo pipefail
-          mkdir -p scan-results "$RUNNER_TEMP/trivy-cache"
-          docker build -f deploy/detector/Dockerfile --build-arg WITH_ML=true \
-            --build-arg PYTHON_IMAGE="$(grep '^PYTHON_IMAGE=' deploy/versions.env | cut -d= -f2)" -t smartcare/workers-ml:ci .
-          failed=0
-          for image in wildfly workers-ml; do
-            docker save "smartcare/$image:ci" -o "$RUNNER_TEMP/$image.tar"
-            docker run --rm -v "$RUNNER_TEMP/$image.tar:/image.tar:ro" -v "$PWD/scan-results:/out" \
-              -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" aquasec/trivy:0.69.3 image --timeout 4m \
-              --input /image.tar --scanners vuln --severity HIGH,CRITICAL \
-              --exit-code 1 --format json --output "/out/$image.json" || failed=1
-          done
-          exit "$failed"
-
       - name: Scan tracked content for secrets
         if: always()
         run: |
@@ -323,7 +304,7 @@ jobs:
     name: Release bundle on the native stack (HTTPS, IAM, MQTT, rollback)
     needs: [java, deploy-config]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
 
@@ -363,10 +344,12 @@ jobs:
             echo "MQTT_DETECTOR_PASSWORD=$(secret)"
             echo "MQTT_ML_PASSWORD=$(secret)"
           } > "$data/smartcare.env"
-          echo "SMARTCARE_DATA_DIR=$data" >> "$GITHUB_ENV"
-          echo "DEVICE_PASSWORD=$device_password" >> "$GITHUB_ENV"
-          echo "PUSH_CI_DIR=$RUNNER_TEMP/push-ci" >> "$GITHUB_ENV"
-          echo "COMPOSE=docker compose --env-file deploy/versions.env --env-file $data/smartcare.env -f deploy/docker-compose.yml -f deploy/tests/push/compose.yml" >> "$GITHUB_ENV"
+          {
+            echo "SMARTCARE_DATA_DIR=$data"
+            echo "DEVICE_PASSWORD=$device_password"
+            echo "PUSH_CI_DIR=$RUNNER_TEMP/push-ci"
+            echo "COMPOSE=docker compose --env-file deploy/versions.env --env-file $data/smartcare.env -f deploy/docker-compose.yml -f deploy/tests/push/compose.yml"
+          } >> "$GITHUB_ENV"
 
       - name: Generate throwaway VAPID, browser keys and isolated HTTPS trust
         run: |
@@ -562,11 +545,43 @@ jobs:
           grep -q '"status":"ok"' health.json
           grep -q "rollback-from=0000000000000000000000000000000000000000 restored=$GITHUB_SHA" "$SMARTCARE_DATA_DIR/releases/history.log"
 
-      - name: Record validated runtime and export the tested application images
+      - name: Record the runtime that passed native smoke
+        run: python3 deploy/scripts/release-manifest.py capture release "$GITHUB_WORKSPACE" --tested-model "$RUNNER_TEMP/tested-model.json"
+
+      - name: Scan the installed packages of the tested runtime images
+        run: |
+          set -euo pipefail
+          mkdir -p scan-results "$RUNNER_TEMP/trivy-cache"
+          container=
+          trap 'if [ -n "$container" ]; then docker rm "$container" >/dev/null; fi' EXIT
+          failed=0
+          for role in detector ml-api wildfly; do
+            image=$(python3 -c 'import json, sys; print(json.load(open("release/runtime.json"))["images"][sys.argv[1]])' "$role")
+            rootfs="$RUNNER_TEMP/rootfs-$role"
+            mkdir "$rootfs"
+            container=$(docker create "$image")
+            docker export "$container" | tar --extract --file - --no-same-owner --directory "$rootfs"
+            docker rm "$container" >/dev/null
+            container=
+            docker run --rm -v "$rootfs:/scan:ro" -v "$PWD/scan-results:/out" \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" aquasec/trivy:0.69.3 rootfs --timeout 15m \
+              --no-progress --scanners vuln --severity HIGH,CRITICAL \
+              --exit-code 1 --format json --output "/out/$role.json" /scan || failed=1
+          done
+          exit "$failed"
+
+      - name: Upload the runtime vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smartcare-runtime-security-scans
+          path: scan-results/*.json
+          if-no-files-found: ignore
+
+      - name: Export the tested and scanned application images
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
-          python3 deploy/scripts/release-manifest.py capture release "$GITHUB_WORKSPACE" --tested-model "$RUNNER_TEMP/tested-model.json"
           mapfile -t images < <(python3 -c 'import json; m=json.load(open("release/runtime.json"))["images"]; print(*(m[k] for k in ("wildfly","detector","ml-api")),sep="\n")')
           test "${#images[@]}" -eq 3
           docker image save "${images[@]}" | gzip -1 > runtime-images.tar.gz
