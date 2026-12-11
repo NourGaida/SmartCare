@@ -1,6 +1,5 @@
 import json
 import os
-import pickle
 from platform import platform, processor
 from time import perf_counter
 
@@ -8,12 +7,11 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
-import sklearn.base
 from fastapi.testclient import TestClient
-from sklearn.exceptions import InconsistentVersionWarning
 from sklearn.preprocessing import StandardScaler
 
 from iot.mlops.api import main
+from iot.mlops.model_artifacts import LEGACY_PATH, load_legacy_model
 from iot.mlops.src import features_real
 
 
@@ -39,7 +37,7 @@ def prediction():
         "deviceId": "sc-ml-validation",
         "measurements": [
             {"timestampSeconds": i, "heartRate": 73 + i, "spo2": 98 - i % 2}
-            for i in range(main.window_size)
+            for i in range(main.WINDOW_SIZE)
         ],
     }
 
@@ -90,23 +88,20 @@ def test_local_inference_latency(client, prediction):
     print(f"In-process /predict, n={len(samples)}, p95={p95:.2f} ms, {platform()}, {processor()}")
 
 
-def test_incompatible_serialized_sklearn_version_is_rejected(tmp_path, monkeypatch):
+def test_unapproved_joblib_is_rejected_without_deserialization(tmp_path, monkeypatch):
     path = tmp_path / "incompatible.joblib"
-    # Serialize a tiny local estimator with the same version marker used by the BIDMC bundle.
     estimator = StandardScaler().fit([[0], [1]])
-    with monkeypatch.context() as patch:
-        patch.setattr(sklearn.base, "__version__", "0.0.0")
-        joblib.dump({"pipeline": estimator}, path)
-    with pytest.raises(InconsistentVersionWarning) as error:
-        main.load_model(path)
-    assert error.value.original_sklearn_version == "0.0.0"
+    joblib.dump({"pipeline": estimator}, path)
+    monkeypatch.setattr(joblib, "load", lambda *_: pytest.fail("Unapproved artifact was deserialized"))
+    with pytest.raises(ValueError, match="checksum"):
+        load_legacy_model(path)
 
 
 def test_a_truncated_model_file_is_rejected(tmp_path):
     path = tmp_path / "truncated.joblib"
     path.write_bytes(b"\x80\x04")
-    with pytest.raises((EOFError, pickle.UnpicklingError)):
-        main.load_model(path)
+    with pytest.raises(ValueError, match="checksum"):
+        load_legacy_model(path)
 
 
 @pytest.mark.parametrize("sample_field", [None, "timestampSeconds", "heartRate", "spo2"])
@@ -159,29 +154,30 @@ def test_window_size_and_consecutive_timestamps(client, prediction, kind):
     assert client.post("/predict", json=prediction).status_code == 422
 
 
-def test_bidmc_threshold_matches_the_recorded_validation_scores():
-    reports = main.MODEL_PATH.parents[2] / "reports" / "bidmc"
+def test_bidmc_threshold_matches_the_recorded_validation_scores(client):
+    reports = LEGACY_PATH.parents[2] / "reports" / "bidmc"
     evaluation = json.loads((reports / "evaluation_real.json").read_text(encoding="utf-8"))
     scores = pd.read_csv(reports / "val_scores.csv")["anomalyScore"]
     assert evaluation["threshold_method"] == "validation_score_p95"
     assert len(scores) == evaluation["validation"]["windows"]
-    assert main.threshold == pytest.approx(np.percentile(scores, 95), abs=1e-12)
-    assert main.threshold == evaluation["threshold"]
+    threshold = client.get("/model-info").json()["threshold"]
+    assert threshold == pytest.approx(np.percentile(scores, 95), abs=1e-12)
+    assert threshold == evaluation["threshold"]
 
 
 def test_offline_online_parity_for_ordered_features_and_scores(client, prediction):
     rows = prediction["measurements"]
     offline = features_real.extract_features(pd.DataFrame(rows).assign(recordingId="test-record"))
     feature_names = features_real.FEATURE_COLUMNS
-    assert list(offline.columns[2:]) == main.features == feature_names
+    assert list(offline.columns[2:]) == main.FEATURE_COLUMNS == feature_names
     validated = main.PredictionRequest.model_validate(prediction)
     online = main.extract_features(validated.measurements)
     assert list(online) == feature_names
     assert online == pytest.approx(offline[feature_names].iloc[0].to_dict())
-    score = float(-main.pipeline.decision_function(offline[feature_names])[0])
+    score = float(client.app.state.model.scores(offline[feature_names])[0])
     result = client.post("/predict", json=prediction).json()
     assert result["anomalyScore"] == pytest.approx(score)
-    assert result["flagged"] == (score >= main.threshold)
+    assert result["flagged"] == (score >= result["threshold"])
 
 
 def test_offline_online_parity_rejects_windows_that_cross_gaps(client, prediction):

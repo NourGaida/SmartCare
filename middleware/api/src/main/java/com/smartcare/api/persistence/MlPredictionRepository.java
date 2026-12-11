@@ -4,6 +4,7 @@ import com.smartcare.core.persistence.MongoProvider;
 
 import com.mongodb.ErrorCategory;
 import com.mongodb.MongoWriteException;
+import com.mongodb.WriteConcern;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.smartcare.api.ingestion.PredictionStore;
@@ -53,7 +54,8 @@ public class MlPredictionRepository implements PredictionStore {
     }
 
     MlPredictionRepository(MongoDatabase database, SchemaInitializer schemaInitializer) {
-        this.collection = database.getCollection(SchemaInitializer.ML_PREDICTIONS);
+        this.collection = database.getCollection(SchemaInitializer.ML_PREDICTIONS)
+                .withWriteConcern(WriteConcern.JOURNALED);
         this.schemaInitializer = schemaInitializer;
     }
 
@@ -67,7 +69,7 @@ public class MlPredictionRepository implements PredictionStore {
             if (e.getError().getCategory() != ErrorCategory.DUPLICATE_KEY) {
                 throw e;
             }
-            LOG.fine("Duplicate prediction ignored: " + prediction.predictionId());
+            LOG.fine("Duplicate prediction ignored");
             return SaveResult.DUPLICATE;
         }
     }
@@ -120,6 +122,7 @@ public class MlPredictionRepository implements PredictionStore {
                 .append("threshold", p.threshold())
                 .append("isAnomaly", p.isAnomaly())
                 .append("modelChecksum", p.modelChecksum())
+                .append("modelVersion", p.modelVersion())
                 .append("mode", p.mode())
                 .append("clinicalAlert", p.clinicalAlert())
                 .append("createdAt", Date.from(p.createdAt()));
@@ -138,6 +141,7 @@ public class MlPredictionRepository implements PredictionStore {
                 threshold == null ? null : threshold.doubleValue(),
                 d.getBoolean("isAnomaly"),
                 d.getString("modelChecksum"),
+                d.getString("modelVersion"),
                 d.getString("mode"),
                 d.getBoolean("clinicalAlert"),
                 ((Date) d.get("createdAt")).toInstant());

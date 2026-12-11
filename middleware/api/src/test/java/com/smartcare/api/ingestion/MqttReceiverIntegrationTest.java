@@ -5,6 +5,7 @@ import com.mongodb.client.MongoDatabase;
 import com.smartcare.api.persistence.IngestionMongoSupport;
 import com.smartcare.api.persistence.Measurement;
 import com.smartcare.api.persistence.MeasurementRepository;
+import com.smartcare.api.persistence.SaveResult;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
@@ -19,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -27,21 +29,23 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 class MqttReceiverIntegrationTest {
 
-    private static final String BROKER_URL = "tcp://127.0.0.1:1883";
+    private static final int BROKER_PORT = Integer.parseInt(System.getenv().getOrDefault("SMARTCARE_TEST_MQTT_PORT", "1883"));
+    private static final String BROKER_URL = "tcp://127.0.0.1:" + BROKER_PORT;
 
     @Test
     void storesDeduplicatesAndResubscribesAfterBrokerTakeover() throws Exception {
-        Assumptions.assumeTrue(brokerReachable(), "Mosquitto is not reachable on 127.0.0.1:1883");
+        Assumptions.assumeTrue(brokerReachable(), "Mosquitto is not reachable on 127.0.0.1:" + BROKER_PORT);
 
         MongoClient mongoClient = IngestionMongoSupport.newClient();
         MqttClient publisher = null;
         MqttClient takeover = null;
         MqttReceiver receiver = null;
+        MongoDatabase database = null;
         try {
             Assumptions.assumeTrue(IngestionMongoSupport.reachable(mongoClient),
                     "MongoDB is not reachable on localhost:27017");
 
-            MongoDatabase database = mongoClient.getDatabase(IngestionMongoSupport.DATABASE);
+            database = mongoClient.getDatabase(IngestionMongoSupport.DATABASE);
             database.drop();
             MeasurementRepository repository = IngestionMongoSupport.newRepository(database);
 
@@ -107,8 +111,46 @@ class MqttReceiverIntegrationTest {
             }
             closeQuietly(takeover);
             closeQuietly(publisher);
-            mongoClient.getDatabase(IngestionMongoSupport.DATABASE).drop();
-            mongoClient.close();
+            try {
+                if (database != null) database.drop();
+            } finally {
+                mongoClient.close();
+            }
+        }
+    }
+
+    @Test
+    void brokerRedeliversUnacknowledgedPredictionAfterSubscriberRestart() throws Exception {
+        Assumptions.assumeTrue(brokerReachable(), "Mosquitto test listener is unavailable");
+        IngestionConfig config = new IngestionConfig(true, BROKER_URL, "smartcare/v1/raw/#",
+                "receiver-" + UUID.randomUUID(), null, null, 1, true, Set.of("synced"));
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicInteger stored = new AtomicInteger();
+        PredictionMessageHandler handler = new PredictionMessageHandler(prediction -> {
+            if (attempts.incrementAndGet() == 1) throw new IllegalStateException("transient store failure");
+            stored.incrementAndGet();
+            return SaveResult.SAVED;
+        });
+        PredictionSubscriber beforeRestart = new PredictionSubscriber(config, handler);
+        PredictionSubscriber afterRestart = new PredictionSubscriber(config, handler);
+        MqttClient producer = new MqttClient(BROKER_URL, "predictor-" + UUID.randomUUID(), new MemoryPersistence());
+        try {
+            producer.connect(connectOptions());
+            beforeRestart.connectIfNeeded();
+            byte[] prediction = """
+                    {"predictionId":"p1_fixture","deviceId":"fixture","mode":"shadow","anomalyScore":0.15}
+                    """.getBytes(StandardCharsets.UTF_8);
+            producer.publish(PredictionMessageHandler.PREDICTIONS_TOPIC, prediction, 1, false);
+            waitUntil(() -> attempts.get() == 1, 10_000L);
+            assertEquals(0, stored.get());
+            beforeRestart.close();
+            afterRestart.connectIfNeeded();
+            waitUntil(() -> stored.get() == 1, 10_000L);
+            assertEquals(2, attempts.get());
+        } finally {
+            beforeRestart.close();
+            afterRestart.close();
+            closeQuietly(producer);
         }
     }
 
@@ -137,7 +179,7 @@ class MqttReceiverIntegrationTest {
 
     private static boolean brokerReachable() {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress("127.0.0.1", 1883), 500);
+            socket.connect(new InetSocketAddress("127.0.0.1", BROKER_PORT), 500);
             return true;
         } catch (IOException e) {
             return false;

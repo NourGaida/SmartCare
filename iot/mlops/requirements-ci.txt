@@ -1,0 +1,4 @@
+-r requirements-train.txt
+coverage==7.18.0
+ruff==0.17.6
+pip-audit==2.10.0

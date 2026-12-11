@@ -1,8 +1,134 @@
-# Deployment notes
+# Deployment runbook
 
-The current main baseline deploys IAM and API WARs in one WildFly JVM using
-`deploy/docker-compose.yml`. Task 03's separate-JVM deployment is unmerged.
-Do not treat this note as evidence of a production deployment.
+The release candidate uses one WildFly JVM and two WARs in
+`deploy/docker-compose.yml`. Undertow listens on host ports 80 and 443. Elytron
+terminates TLS. MongoDB, Mosquitto, ML services, and WildFly management remain
+private. The [Windows HTTPS setup](../docs/connected-care.md) uses a separate
+development configuration. The December 7 two-JVM topology requires its own
+migration and approval.
+
+## Prepare a release on Ubuntu
+
+Keep `CD_ENABLED` disabled pending operator approval. Keep the SSH host key
+verified independently and set `AWS_HOST`, `AWS_SSH_PRIVATE_KEY`, and
+`AWS_SSH_KNOWN_HOSTS` in the GitHub production environment. Set
+`SMARTCARE_PUBLIC_HOST` to the same DNS name in GitHub and on the host.
+
+1. Select one successful **main push CI run**. Download its
+   `smartcare-release-SHA`, `smartcare-runtime-SHA`, and
+   `smartcare-runtime-images-SHA` artifacts. Put the WAR bundle, `runtime.json`,
+   and image checksum into a protected release directory. Verify
+   `sha256sum --check --strict SHA256SUMS` there. Verify the image archive with
+   `sha256sum --check --strict runtime-images.sha256` before loading it.
+2. Take an operator-controlled backup of MongoDB, the Compose volumes, current
+   release and image manifests, and the private TLS and host environment
+   files. Use a consistent database backup and validate restoration in a
+   separate disposable environment. Protect and restrict backup access.
+   Record disk, memory, and CPU headroom and approve a maintenance window
+   before a runtime-image change.
+3. Prepare the exact source checkout named by `runtime.json` and set
+   `SMARTCARE_RUNTIME_ROOT` in the protected host env file. Compare the runtime
+   config digest with the manifest before starting containers. Load the
+   tested images and apply the image tags Compose expects. The manifest's
+   image IDs are Docker image configuration digests.
+
+   ```bash
+   bundle=/srv/smartcare/incoming/approved-release
+   set -a; . /srv/smartcare/smartcare.env; set +a
+   cd "$SMARTCARE_RUNTIME_ROOT"
+   (
+     cd "$bundle"
+     sha256sum --check --strict SHA256SUMS
+     sha256sum --check --strict runtime-images.sha256
+   )
+   export SMARTCARE_RUNTIME_CONFIG_SHA
+   SMARTCARE_RUNTIME_CONFIG_SHA=$(python3 deploy/scripts/release-manifest.py config-digest "$bundle" .)
+   manifest() {
+     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["images"][sys.argv[2]])' "$bundle/runtime.json" "$1"
+   }
+   docker image load -i "$bundle/runtime-images.tar.gz"
+   docker image tag "$(manifest wildfly)" smartcare/wildfly-native:42.0.1.Final-jdk25
+   docker image tag "$(manifest detector)" smartcare/workers:local
+   docker image tag "$(manifest ml-api)" smartcare/workers-ml:local
+   docker compose --env-file deploy/versions.env --env-file /srv/smartcare/smartcare.env \
+     -f deploy/docker-compose.yml up -d --no-build --force-recreate wildfly mongodb mosquitto detector
+   sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$bundle/runtime.json")
+   EXPECTED_SHA="$sha" bash deploy/scripts/deploy-release.sh "$bundle"
+   ```
+
+   Compose uses the pinned MongoDB and Mosquitto registry digests in
+   `versions.env`. The script verifies all required running image IDs, the
+   Compose source and configuration digest, and the exact JAR/WAR checksums.
+   This release procedure expects the default rule-only stack. The manifest
+   records the model tested by CI and leaves activation disabled.
+4. Verify both deployments, HSTS and the private listener bindings. Confirm
+   that `/srv/smartcare/releases/current` resolves to the selected SHA. The
+   activation path probes the public hostname with trusted TLS and requires
+   HTTP 200, a healthy JSON body, and HSTS before advancing the pointer.
+   The host must be able to resolve and reach that endpoint.
+
+Use the operator-controlled checkpoint instead of starting a one-JVM stack
+over a verified two-JVM environment. Database volume migration and privilege
+changes require a compatible backup and restore drill. Current code keeps
+main's MongoDB account and Web Push collection permissions.
+
+### Rollback
+
+The release script serializes activations and automatically restores the
+previous WAR pair on a failed deployment or public check. A first-install
+failure withdraws the candidate WARs and keeps the archived bundle for
+diagnosis. An exact same-SHA reinstall checks the existing WAR bytes and
+health. A different artifact under the same SHA requires a separately
+reviewed release decision.
+
+For rollback across runtime versions, restore the previous, verified Compose
+checkout, image IDs, and config digest first. Run that version's release
+procedure against the previous archived bundle and verify the final SHA,
+HTTPS, IAM, storage, and MQTT health. Restore the database only when a
+compatible application/configuration rollback cannot be completed. An
+application rollback alone does not roll back data, configuration, or images.
+
+### Certificate renewal and DNS
+
+The domain A record maps to the Lightsail address. The PTR may resolve the
+same address to an AWS hostname. Undertow is WildFly's HTTP server and Elytron
+provides its SSL context. The optional `Server` response header does not
+identify the process that owns the HTTPS listener. Confirm that mapping with
+the host's published ports, Undertow listener status, and the keystore.
+
+Run `bootstrap-host.sh` only for an approved new host, then prepare the
+protected `smartcare.env`, broker accounts, and ACME webroot before startup.
+For a production certificate, run `sudo bash deploy/scripts/issue-certificate.sh`
+with the authorized Certbot email configured. The hook needs a valid
+trust chain and a matching DNS SAN, verifies the generated PKCS#12 before
+replacement, and restores the prior keystore on failed reload or verification.
+Use the controlled fixture with `bash deploy/tests/certificate-hook.sh`. Check
+the host's `certbot.timer` and renewal logs. Use a disposable ACME environment
+for renewal rehearsals. Check the public TLS SAN, expiry, and trust chain after
+approved production renewal.
+
+### ML activation and resource checks
+
+The baseline release leaves the experimental profile stopped. Before a
+separate activation, confirm CPU, memory and disk headroom for the worker
+and FastAPI caps, review the model policy, and record the approved version and
+manifest digest from its independent approval record. Keep the model
+artifact directory protected. Its location, version, and manifest digest
+are supplied through `SMARTCARE_ML_MODEL_DIR`, `SMARTCARE_MODEL_VERSION`, and
+`SMARTCARE_MODEL_MANIFEST_SHA256`.
+
+```bash
+compose_ml=(docker compose --env-file deploy/versions.env --env-file /srv/smartcare/smartcare.env
+  -f deploy/docker-compose.yml -f deploy/compose.ml-release.yml --profile ml)
+"${compose_ml[@]}" up -d --no-build ml-api ml-consumer
+"${compose_ml[@]}" exec -T ml-api python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8001/health/ready", timeout=5).status)'
+```
+
+Use authorised synthetic verification accounts in staging before requesting
+production activation. For model rollback, restore the previous approved
+pins and recreate the private scorer with `up -d --no-deps --force-recreate ml-api`
+through the same Compose wrapper. If approval or compatibility is uncertain,
+stop `ml-consumer` and `ml-api`. Keep the rule detector running.
 
 ## Optional Task 07B backend
 
@@ -93,3 +219,7 @@ assertions passed locally with a cached MongoDB 8.3.17 override after Docker Hub
 download pinned 8.0.10. The exact pinned-image run and real-device delivery remain open.
 The separate Windows demo uses normal providers and trusted localhost HTTPS; its scoped
 Alert/Status/Stop commands are in that follow-up. No hosted run was initiated in this session.
+
+## December 7 staging evidence
+
+The recovered branch used a separate IAM JVM. Its validation and release constraints are recorded in the [December 7 report](../docs/mlops-release-report.md).

@@ -55,3 +55,14 @@ certs/*
 # Claude Code local files (see CLAUDE.md)
 .claude/worktrees/
 .claude/settings.local.json
+# Local certificate-script backups
+/deploy/scripts/issue-certificate.sh.bak
+
+# Local ML data, models and experiment output
+/iot/mlops/work/
+/iot/mlops/data/raw/bidmc/
+/iot/mlops/data/processed/bidmc/
+mlruns/
+mlartifacts/
+mlflow.db*
+*.skops

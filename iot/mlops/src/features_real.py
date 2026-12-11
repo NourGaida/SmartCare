@@ -1,33 +1,22 @@
 
 from pathlib import Path
-import numpy as np
 import pandas as pd
+from iot.mlops.features import FEATURE_COLUMNS, WINDOW_SIZE, plausibility_mask, window_features
 
 ROOT = Path(__file__).resolve().parents[1]
 SPLIT_DIR = ROOT / "data/processed/bidmc/splits"
 FEATURE_DIR = ROOT / "data/processed/bidmc/features"
 
-WINDOW_SIZE = 5
-
-FEATURE_COLUMNS = [
-    "hr_mean",
-    "hr_std",
-    "hr_min",
-    "hr_max",
-    "hr_delta",
-    "spo2_mean",
-    "spo2_std",
-    "spo2_min",
-    "spo2_max",
-    "spo2_delta",
-]
-
-
 def extract_features(df):
     rows = []
+    optional = [name for name in ("label", "ruleFlag") if name in df]
 
     for recording_id, group in df.groupby("recordingId"):
-        group = group.sort_values("timestampSeconds")
+        group = group.sort_values("timestampSeconds", kind="stable")
+        valid = plausibility_mask(group["heartRate"], group["spo2"])
+        if "quality" in group:
+            valid &= group["quality"].eq("good").fillna(False)
+        group = group.loc[valid & ~group["timestampSeconds"].duplicated(keep="first")]
 
         # Do not create windows across missing timestamps.
         segment_id = (
@@ -40,25 +29,15 @@ def extract_features(df):
             times = segment["timestampSeconds"].to_numpy()
 
             for i in range(WINDOW_SIZE - 1, len(segment)):
-                h = hr[i - WINDOW_SIZE + 1:i + 1]
-                s = spo2[i - WINDOW_SIZE + 1:i + 1]
-
+                window = slice(i - WINDOW_SIZE + 1, i + 1)
                 rows.append({
                     "recordingId": recording_id,
                     "timestampSeconds": times[i],
-                    "hr_mean": float(np.mean(h)),
-                    "hr_std": float(np.std(h)),
-                    "hr_min": float(np.min(h)),
-                    "hr_max": float(np.max(h)),
-                    "hr_delta": float(h[-1] - h[0]),
-                    "spo2_mean": float(np.mean(s)),
-                    "spo2_std": float(np.std(s)),
-                    "spo2_min": float(np.min(s)),
-                    "spo2_max": float(np.max(s)),
-                    "spo2_delta": float(s[-1] - s[0]),
+                    **window_features(times[window], hr[window], spo2[window]),
+                    **{name: segment[name].iloc[i] for name in optional},
                 })
 
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["recordingId", "timestampSeconds", *FEATURE_COLUMNS, *optional])
 
 
 def main():

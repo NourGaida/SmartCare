@@ -11,6 +11,7 @@ import com.smartcare.api.DatabaseHealthSource;
 import com.smartcare.api.HealthSource;
 import com.smartcare.api.IngestionHealthSource;
 import com.smartcare.api.MyPredictionsResource;
+import com.smartcare.api.ModelStatus;
 import com.smartcare.api.PatientMeasurementsResource;
 import com.smartcare.api.SimulationService;
 import com.smartcare.api.push.PushFixtures;
@@ -393,7 +394,8 @@ class ApiAuthorizationMatrixTest {
                 new PushResource(PushFixtures.config(), new PushSubscriptionRepository(provider, schema), trail),
                 new CareResource(new CareRepository(database), measurements, new AlertRepository(database), simulations, trail),
                 new PatientMeasurementsResource(measurements),
-                new MyPredictionsResource(new DeviceOwnershipRepository(provider), predictions));
+                new MyPredictionsResource(new DeviceOwnershipRepository(provider), predictions,
+                        new CareRepository(database), new ModelStatus()));
     }
 
     private void user(String userId, String name, String role, Instant at) {

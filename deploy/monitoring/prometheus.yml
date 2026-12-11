@@ -1,0 +1,21 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: ml-api
+    static_configs: [{targets: ['ml-api:8001']}]
+  - job_name: ml-worker
+    static_configs: [{targets: ['ml-consumer:9101']}]
+  - job_name: rule-detector
+    static_configs: [{targets: ['detector:9102']}]
+  - job_name: edge-api-https
+    metrics_path: /probe
+    params: {module: [https_health]}
+    file_sd_configs: [{files: [/etc/prometheus/api-targets.yml]}]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115

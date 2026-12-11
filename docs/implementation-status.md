@@ -2,7 +2,7 @@
 
 **Integration branch:** `feat/production-mlops-integration` (from `feature/wildfly-ci`, tree-identical to the reviewed two-WAR migration).
 **Baseline tag:** `backup/wildfly-migration-wip`.
-**Last updated:** 2026-12-01.
+**Historical entries below:** 2026-12-01.
 **Environment:** Windows 11, JDK 25 (Amazon Corretto 25.0.5), Maven 3.10, Node 22.17, Python 3.13; local MongoDB + Mosquitto containers already running (not started/recreated by this work).
 
 ## Task 07B checkpoint (2026-12-07)
@@ -29,6 +29,10 @@ detector-created alert -> one HTTPS push -> exact decrypted stored alert ID, HTT
 and rollback. The local overlay used cached MongoDB 8.3.17 because the pinned 8.0.10 download
 failed. A separate trusted-HTTPS Windows demo is running for user observation. Real-provider
 browser delivery remains **UNVERIFIED**. [Details](evidence/2026-12-07-web-push/local-run.md).
+
+## December 7 MLOps checkpoint
+
+See the [recovered report](mlops-release-report.md) for validation scoped to the separate-JVM staging checkout.
 
 ## Legend
 `PASS` verified with evidence · `PARTIAL` partly done · `FAIL` broken · `NOT IMPLEMENTED` · `BLOCKED` needs external access · `NOT VERIFIED` done but not yet exercised.

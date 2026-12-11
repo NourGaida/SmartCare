@@ -1,7 +1,10 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from temporal_detector import TemporalDetector
+if __package__:
+    from .temporal_detector import TemporalDetector
+else:
+    from temporal_detector import TemporalDetector
 
 
 @dataclass

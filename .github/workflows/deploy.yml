@@ -62,12 +62,22 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
 
+      - name: Download the validated runtime manifest from the same run
+        uses: actions/download-artifact@v4
+        with:
+          name: smartcare-runtime-${{ github.event.workflow_run.head_sha }}
+          path: release
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
       - name: Verify bundle integrity and provenance
         run: |
           set -euo pipefail
           (cd release && sha256sum --check --strict SHA256SUMS)
           grep -q "\"commit\": \"$DEPLOY_SHA\"" release/release.json
           grep -q "\"ciRunId\": \"${{ github.event.workflow_run.id }}\"" release/release.json
+          grep -q '"validationStatus": "passed-native-release-smoke"' release/runtime.json
+          [[ "$PUBLIC_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
 
       - name: Check deployment secrets
         env:
@@ -95,7 +105,7 @@ jobs:
             exit 1
           fi
           if ! ssh-keygen -F "$AWS_HOST" -f "$HOME/.ssh/known_hosts" > /dev/null; then
-            echo "::error::AWS_SSH_KNOWN_HOSTS has no entry for AWS_HOST (run: ssh-keyscan -t ed25519 <host>)."
+            echo "::error::AWS_SSH_KNOWN_HOSTS is missing the independently verified host key for AWS_HOST."
             exit 1
           fi
           cat > "$HOME/.ssh/config" <<CONFIG
@@ -108,32 +118,25 @@ jobs:
             ConnectTimeout 20
           CONFIG
 
-      - name: Upload bundle and release script
-        run: |
-          remote="/tmp/smartcare-release-${DEPLOY_SHA}"
-          ssh smartcare "rm -rf '$remote' && mkdir -p '$remote'"
-          scp release/* deploy/scripts/deploy-release.sh "smartcare:$remote/"
-
-      - name: Deploy both WARs, verify, roll back the pair on failure
-        run: |
-          ssh smartcare "bash -se -- '$DEPLOY_SHA'" <<'REMOTE'
-          set -Eeuo pipefail
-          sha="$1"
-          remote="/tmp/smartcare-release-$sha"
-          set -a; . /srv/smartcare/smartcare.env; set +a
-          trap 'rm -rf "$remote"' EXIT
-          chmod +x "$remote/deploy-release.sh"
-          EXPECTED_SHA="$sha" "$remote/deploy-release.sh" "$remote"
-          REMOTE
-
-      - name: External check of the public endpoint
-        if: env.PUBLIC_HOST != ''
+      - name: Upload, verify and activate the coordinated release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 10); do
-            if curl -fsS --max-time 10 -D headers.txt "https://${PUBLIC_HOST}/smartcare/api/health" | grep -q '"status":"ok"'; then break; fi
-            sleep 5
-          done
-          grep -qi '^strict-transport-security:' headers.txt || { echo "::error::HSTS missing on the public endpoint"; exit 1; }
-          if grep -qi '^server: *caddy' headers.txt; then echo "::error::public traffic still goes through Caddy"; exit 1; fi
-          echo "Deployed ${DEPLOY_SHA} to https://${PUBLIC_HOST}"
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$DEPLOY_SHA" == "$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)" ]]
+          remote=$(ssh smartcare 'mktemp -d /tmp/smartcare-release.XXXXXXXX')
+          [[ "$remote" =~ ^/tmp/smartcare-release\.[A-Za-z0-9]+$ ]]
+          cleanup() { ssh smartcare "rm -rf -- '$remote'" || true; }
+          trap cleanup EXIT
+          scp release/* deploy/scripts/{deploy-release.sh,release-manifest.py,verify-release-health.sh} "smartcare:$remote/"
+          ssh smartcare "bash -se -- '$DEPLOY_SHA' '$PUBLIC_HOST' '$remote'" <<'REMOTE'
+          set -Eeuo pipefail
+          sha="$1"
+          public_host="$2"
+          remote="$3"
+          set -a; . /srv/smartcare/smartcare.env; set +a
+          [[ "$SMARTCARE_PUBLIC_HOST" == "$public_host" ]]
+          unset SMARTCARE_RELEASE_SMOKE SMARTCARE_SMOKE_CA
+          EXPECTED_SHA="$sha" bash "$remote/deploy-release.sh" "$remote"
+          REMOTE

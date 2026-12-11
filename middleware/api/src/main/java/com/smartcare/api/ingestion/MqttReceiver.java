@@ -1,5 +1,6 @@
 package com.smartcare.api.ingestion;
 
+import com.smartcare.api.persistence.Measurement;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Initialized;
@@ -38,12 +39,11 @@ public class MqttReceiver {
     private final MeasurementMessageHandler handler;
     private final IngestionCounters counters;
     private final DetectionEventHandler detectorEvents;
-    private final PredictionMessageHandler predictions;
+    private final PredictionSubscriber predictionSubscriber;
     private final SequenceTracker sequences;
     private final long reconnectDelayMs;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean reconnectScheduled = new AtomicBoolean();
-
     private volatile MqttAsyncClient client;
     private ScheduledExecutorService scheduler;
 
@@ -52,7 +52,7 @@ public class MqttReceiver {
         this.handler = null;
         this.counters = null;
         this.detectorEvents = null;
-        this.predictions = null;
+        this.predictionSubscriber = null;
         this.sequences = null;
         this.reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS;
     }
@@ -83,7 +83,7 @@ public class MqttReceiver {
         this.handler = handler;
         this.counters = counters;
         this.detectorEvents = detectorEvents;
-        this.predictions = predictions;
+        this.predictionSubscriber = predictions == null ? null : new PredictionSubscriber(config, predictions);
         this.sequences = sequences;
         this.reconnectDelayMs = reconnectDelayMs;
     }
@@ -100,12 +100,19 @@ public class MqttReceiver {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        scheduler = Executors.newScheduledThreadPool(predictionSubscriber == null ? 1 : 2, runnable -> {
             Thread thread = new Thread(runnable, "mqtt-receiver");
             thread.setDaemon(true);
             return thread;
         });
         scheduler.schedule(this::connect, 0L, TimeUnit.MILLISECONDS);
+        if (detectorEvents != null) {
+            scheduler.scheduleWithFixedDelay(this::publishPendingNotifications, 250, 250, TimeUnit.MILLISECONDS);
+        }
+        if (predictionSubscriber != null) {
+            scheduler.scheduleWithFixedDelay(predictionSubscriber::connectIfNeeded, 0, reconnectDelayMs,
+                    TimeUnit.MILLISECONDS);
+        }
     }
 
     @PreDestroy
@@ -132,6 +139,9 @@ public class MqttReceiver {
         ScheduledExecutorService currentScheduler = scheduler;
         if (currentScheduler != null) {
             currentScheduler.shutdownNow();
+        }
+        if (predictionSubscriber != null) {
+            predictionSubscriber.close();
         }
     }
 
@@ -170,9 +180,6 @@ public class MqttReceiver {
             current.subscribe(config.topic(), config.qos()).waitForCompletion(CONNECT_TIMEOUT_MS);
             if (detectorEvents != null) {
                 current.subscribe(DetectionEventHandler.EVENTS_TOPIC, 1).waitForCompletion(CONNECT_TIMEOUT_MS);
-            }
-            if (predictions != null) {
-                current.subscribe(PredictionMessageHandler.PREDICTIONS_TOPIC, 1).waitForCompletion(CONNECT_TIMEOUT_MS);
             }
             counters.setConnected(true);
             LOG.info("Subscribed to " + config.topic() + " with QoS " + config.qos());
@@ -221,14 +228,6 @@ public class MqttReceiver {
                 }
                 return;
             }
-            if (predictions != null && PredictionMessageHandler.PREDICTIONS_TOPIC.equals(topic)) {
-                try {
-                    predictions.handle(message.getPayload());
-                } catch (RuntimeException e) {
-                    LOG.warning("Prediction persistence failed: " + e.getClass().getSimpleName());
-                }
-                return;
-            }
             counters.messageReceived();
             try {
                 IngestionResult result = handler.handle(topic, message.getPayload());
@@ -239,8 +238,6 @@ public class MqttReceiver {
                                 && sequences.recordAndCheckLate(result.deviceId(), result.bootId(), result.sequence())) {
                             // Stored as history, but the duration rules only see ordered samples.
                             counters.outOfOrder();
-                        } else {
-                            notifyDetector(result, message);
                         }
                     }
                     case DUPLICATE -> counters.duplicate();
@@ -276,16 +273,17 @@ public class MqttReceiver {
         }
     }
 
-    private void notifyDetector(IngestionResult result, MqttMessage message) {
-        if (detectorEvents == null) return;
+    private void publishPendingNotifications() {
+        MqttAsyncClient current = client;
+        if (!running.get() || current == null || !current.isConnected()) return;
         try {
-            // The detector only receives measurements after a successful MongoDB write, enriched
-            // with the trusted assignment identity so downstream windows cannot mix patients.
-            byte[] payload = PersistedMessage.withAssignmentId(
-                    message.getPayload(), handler.assignmentId(result));
-            client.publish(DetectionEventHandler.PERSISTED_PREFIX + result.deviceId(), payload, 1, false);
-        } catch (MqttException e) {
-            LOG.warning("Could not notify the detector about a persisted measurement: " + e.getReasonCode());
+            for (Measurement measurement : handler.pendingNotifications(16)) {
+                current.publish(DetectionEventHandler.PERSISTED_PREFIX + measurement.deviceId(),
+                        PersistedMessage.fromStored(measurement), 1, false).waitForCompletion(2_000);
+                handler.notificationDelivered(measurement);
+            }
+        } catch (MqttException | RuntimeException e) {
+            LOG.fine("Persisted notification deferred: " + e.getClass().getSimpleName());
         }
     }
 }

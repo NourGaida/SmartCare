@@ -1,6 +1,7 @@
 // Exact static allowlist only: no API, WebSocket, session, CSV or measurement caching.
-const CACHE = 'smartcare-supervision-static-v12';
+const CACHE = 'smartcare-supervision-static-v13';
 const STATIC = [
+  '../shared/predictions.mjs',
   'index.html', 'styles.css', '../backoffice/server-care.mjs',
   '../backoffice/simulation-view.mjs', '../backoffice/views.mjs',
   'icon.svg', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest',

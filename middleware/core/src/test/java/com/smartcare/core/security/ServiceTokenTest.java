@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ServiceTokenTest {
 
-    private static final String SECRET = "0123456789abcdef0123456789abcdef";
+    private static final String SECRET = "sample".repeat(8);
 
     @Test
     void tooShortOrMissingTokenKeepsTheEndpointClosed() {

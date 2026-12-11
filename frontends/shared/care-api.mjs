@@ -72,6 +72,7 @@ export function createCareApi(baseUrl, session, request = globalThis.fetch) {
     removePushSubscription: id => send('me/push-subscriptions/' + item(id), { method: 'DELETE', allowNotFound: true }),
     assignedPatients: signal => list('patients', 'patients', signal),
     patientMeasurements: (id, signal, params) => page(patient(id) + '/measurements', 'measurements', params, signal),
+    patientPredictions: (id, signal, params) => page(patient(id) + '/predictions', 'predictions', params, signal),
     exportPatientMeasurements: (id, params, signal) => csv(patient(id) + '/measurements/export', params, signal),
     patientAlertBoard: (id, signal) => alertBoard(patient(id) + '/alerts', signal),
     patientLatestSimulation: async (id, signal, deviceId) => {
@@ -81,6 +82,8 @@ export function createCareApi(baseUrl, session, request = globalThis.fetch) {
     myAlertBoard: signal => alertBoard('me/alerts', signal),
     myLatestSimulation: async signal => (await call('me/latest-simulation', { signal })).run,
     myDevices: signal => list('me/devices', 'devices', signal),
+    myPredictions: (signal, params) => page('me/predictions', 'predictions', params, signal),
+    modelStatus: signal => call('ml/model-status', { signal }),
     acknowledge: (id, alertId, note, signal) => call(
       patient(id) + '/alerts/' + item(alertId) + '/acknowledgements', { signal, body: { note } }),
     startSimulation: (id, deviceId, scenario, signal) => call(

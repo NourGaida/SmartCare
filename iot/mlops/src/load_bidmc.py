@@ -6,10 +6,10 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW_DIR = ROOT / "data" / "raw" / "bidmc"
 OUTPUT_DIR = ROOT / "data" / "processed" / "bidmc"
 
-def load_bidmc():
+def load_bidmc(raw_dir=RAW_DIR):
     frames = []
 
-    files = sorted(RAW_DIR.glob("bidmc_*_Numerics.csv"))
+    files = sorted(raw_dir.glob("bidmc_*_Numerics.csv"))
 
     if not files:
         raise FileNotFoundError("No BIDMC CSV files found")
@@ -44,20 +44,20 @@ def load_bidmc():
             ]
         ])
 
-    result = pd.concat(frames, ignore_index=True)
+    return pd.concat(frames, ignore_index=True)
 
+
+def main():
+    result = load_bidmc()
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     output = OUTPUT_DIR / "bidmc_combined.csv"
 
     result.to_csv(output, index=False)
 
-    print(f"Loaded recordings: {len(files)}")
+    print(f"Loaded recordings: {result['recordingId'].nunique()}")
     print(f"Total measurements: {len(result)}")
     print(f"Saved: {output}")
     print(result.isna().sum())
 
-    return result
-
-
 if __name__ == "__main__":
-    load_bidmc()
+    main()

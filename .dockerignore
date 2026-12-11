@@ -24,3 +24,9 @@ certs
 mlruns
 mlartifacts
 **/mlflow.db*
+.tooling
+.smartcare-integration
+.release-review
+**/.ruff_cache
+iot/mlops/data/
+iot/mlops/work/

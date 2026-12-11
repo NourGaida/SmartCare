@@ -1,5 +1,5 @@
 // Exact static allowlist only: no API, WebSocket, session, CSV or measurement caching.
-const CACHE = 'smartcare-patient-static-v13';
+const CACHE = 'smartcare-patient-static-v14';
 const STATIC = [
   'index.html', 'portal.mjs', '../frontoffice/measurements-adapter.mjs',
   '../frontoffice/history.mjs', '../frontoffice/server-history.mjs',
@@ -8,6 +8,7 @@ const STATIC = [
   'fonts/manrope-latin-v23.woff2', 'fonts/manrope-latin-ext-v23.woff2',
   '../shared/portal.mjs', '../shared/server-mode.mjs', '../shared/server-portal.mjs',
   '../shared/server-auth.mjs', '../shared/care-api.mjs', '../shared/push.mjs',
+  '../shared/predictions.mjs',
   '../shared/connected-views.mjs', '../shared/connectivity.mjs', '../shared/domain.mjs',
   '../shared/ui.mjs', '../shared/forms.css', '../shared/poll-care.mjs', '../shared/scenario-view.mjs'
 ].map(file => new URL(file, self.registration.scope).href);

@@ -1,18 +1,14 @@
 
 import argparse
 import json
-import random
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
 
-# Reuse the existing SmartCare simulator
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(PROJECT_ROOT / "IoT" / "simulator"))
+from iot.simulator.simulator import SCENARIOS, Simulator
 
-from simulator import Simulator, SCENARIOS
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 class VirtualClock:
@@ -47,14 +43,14 @@ class MemoryTransport:
 def generate_dataset(sessions_per_scenario=30, seed=42):
     rows = []
 
-    for scenario in SCENARIOS:
+    for scenario_index, scenario in enumerate(SCENARIOS):
         for session_index in range(sessions_per_scenario):
             session_id = f"{scenario}-{session_index:04d}"
             clock = VirtualClock()
             transport = MemoryTransport()
 
             # Independent but reproducible random seed
-            session_seed = seed + session_index
+            session_seed = seed + scenario_index * sessions_per_scenario + session_index
             device_id = "sc-001"
 
             simulator = Simulator(
@@ -100,6 +96,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sessions", type=int, default=30)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--output", type=Path,
+                        default=PROJECT_ROOT / "iot/mlops/data/raw/smartcare_synthetic.csv")
     args = parser.parse_args()
 
     if args.sessions < 1:
@@ -107,10 +105,8 @@ def main():
 
     df = generate_dataset(args.sessions, args.seed)
 
-    output_dir = PROJECT_ROOT / "IoT" / "mlops" / "data" / "raw"
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    output_path = output_dir / "smartcare_synthetic.csv"
+    output_path = args.output
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(output_path, index=False)
 
     print("\nDataset generated successfully")

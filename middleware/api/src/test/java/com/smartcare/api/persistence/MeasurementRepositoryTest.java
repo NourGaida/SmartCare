@@ -68,6 +68,23 @@ class MeasurementRepositoryTest {
     }
 
     @Test
+    void notificationSurvivesRepositoryRestartAndClearsOnlyOnDelivery() {
+        Measurement first = MongoTestSupport.good("sc-notify", "boot-A", 1);
+        Measurement third = MongoTestSupport.good("sc-notify", "boot-A", 3);
+        Measurement late = MongoTestSupport.good("sc-notify", "boot-A", 2);
+        repository.saveForNotification(first);
+        repository.saveForNotification(third);
+        repository.saveForNotification(late);
+        MeasurementRepository restarted = new MeasurementRepository(database, initializer);
+        assertEquals(List.of(first), restarted.pendingNotifications(1));
+        assertEquals(List.of(first, third), restarted.pendingNotifications(16));
+        assertEquals(3, restarted.countByDevice("sc-notify"));
+        restarted.notificationDelivered(first);
+        assertEquals(SaveResult.DUPLICATE, restarted.saveForNotification(first));
+        assertEquals(List.of(third), repository.pendingNotifications(16));
+    }
+
+    @Test
     void differentSequenceSameDeviceSavesBoth() {
         assertEquals(SaveResult.SAVED, repository.save(MongoTestSupport.good("sc-001", "boot-A", 1)));
         assertEquals(SaveResult.SAVED, repository.save(MongoTestSupport.good("sc-001", "boot-A", 2)));

@@ -1,0 +1,11 @@
+{
+  "seed": 42,
+  "benchmark_iterations": 100,
+  "unlabelled_validation_quantile": 0.95,
+  "candidates": {
+    "isolation_forest": [{"n_estimators": 64}, {"n_estimators": 128}],
+    "local_outlier_factor": [{"n_neighbors": 20}, {"n_neighbors": 35}],
+    "one_class_svm": [{"nu": 0.05, "gamma": "scale"}, {"nu": 0.1, "gamma": "scale"}],
+    "linear_autoencoder": [{"n_components": 3}, {"n_components": 5}]
+  }
+}

@@ -1,4 +1,4 @@
-"""§15 clinical-safety regressions.
+"""Â§15 clinical-safety regressions.
 
 SmartCare's Isolation Forest is an experimental anomaly-scoring model, not a
 clinically validated diagnostic system. These tests pin the guarantees that keep
@@ -24,7 +24,7 @@ START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 def _window(client):
     rows = [
         {"timestampSeconds": i, "heartRate": 220, "spo2": 50}  # extreme but in-range
-        for i in range(main.window_size)
+        for i in range(main.WINDOW_SIZE)
     ]
     return client.post("/predict", json={"deviceId": DEVICE, "measurements": rows}).json()
 
@@ -42,14 +42,15 @@ def test_model_info_declares_no_clinical_validation():
 
 
 def test_shadow_consumer_only_publishes_experimental_predictions(monkeypatch):
-    mqtt_inference.buffers.clear()
     monkeypatch.setattr(
         mqtt_inference.requests, "post",
-        lambda url, *, json, timeout: Mock(
+        lambda url, *, json, timeout, **options: Mock(
             raise_for_status=lambda: None,
             json=lambda: {"anomalyScore": 9.9, "flagged": True, "mode": "shadow"}),
     )
     consumer = Mock()
+    consumer.publish.return_value.rc = mqtt_inference.mqtt.MQTT_ERR_SUCCESS
+    worker = mqtt_inference.Worker(allow_legacy=True, stale_seconds=0, attempts=1)
     for i in range(mqtt_inference.WINDOW_SIZE):
         payload = {
             "deviceId": DEVICE, "patientId": PATIENT,
@@ -58,7 +59,7 @@ def test_shadow_consumer_only_publishes_experimental_predictions(monkeypatch):
         }
         msg = SimpleNamespace(topic=f"smartcare/v1/persisted/{DEVICE}",
                               payload=json.dumps(payload).encode())
-        mqtt_inference.on_message(consumer, None, msg)
+        worker.process(consumer, msg.topic, msg.payload)
     # A flagged score is published ONLY as an experimental prediction, with clinicalAlert
     # false, and never to a raw/persisted/rule-event topic.
     for call in consumer.publish.call_args_list:
@@ -66,7 +67,6 @@ def test_shadow_consumer_only_publishes_experimental_predictions(monkeypatch):
         assert topic == mqtt_inference.PREDICTIONS_TOPIC
         assert json.loads(raw)["clinicalAlert"] is False
     assert consumer.publish.call_count >= 1
-    mqtt_inference.buffers.clear()
 
 
 def test_rule_detector_is_independent_of_the_ml_path():

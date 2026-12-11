@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -187,7 +188,7 @@ public class MeasurementMessageHandler {
                 1);
 
         try {
-            SaveResult result = store.save(measurement);
+            SaveResult result = store.saveForNotification(measurement);
             if (result == SaveResult.DUPLICATE) {
                 return IngestionResult.duplicate(deviceId, bootId, sequence);
             }
@@ -195,10 +196,17 @@ public class MeasurementMessageHandler {
         } catch (SchemaNotReadyException e) {
             return IngestionResult.rejected("store_failed", deviceId, sequence);
         } catch (RuntimeException e) {
-            LOG.log(Level.WARNING, "Measurement store failure for deviceId=" + deviceId
-                    + ", sequence=" + sequence + ": " + e.getClass().getSimpleName());
+            LOG.log(Level.WARNING, "Measurement store failure: " + e.getClass().getSimpleName());
             return IngestionResult.rejected("store_failed", deviceId, sequence);
         }
+    }
+
+    List<Measurement> pendingNotifications(int limit) {
+        return store.pendingNotifications(limit);
+    }
+
+    void notificationDelivered(Measurement measurement) {
+        store.notificationDelivered(measurement);
     }
 
     /**

@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from iot.mlops.api import main
+from iot.mlops.model_artifacts import LEGACY_DIGEST, LEGACY_PATH, digest
 
 
 @pytest.fixture(scope="module")
@@ -19,7 +20,7 @@ def prediction():
         "deviceId": "sc-ml-validation",
         "measurements": [
             {"timestampSeconds": i, "heartRate": 73 + i, "spo2": 98 - i % 2}
-            for i in range(main.window_size)
+            for i in range(main.WINDOW_SIZE)
         ],
     }
 
@@ -53,9 +54,9 @@ def test_oversized_measurement_list_is_rejected(client, prediction):
 
 def test_model_info_exposes_the_artifact_checksum(client):
     info = client.get("/model-info").json()
-    assert info["modelChecksum"] == main.model_checksum
+    assert info["modelChecksum"] == LEGACY_DIGEST
     assert len(info["modelChecksum"]) == 64
-    assert info["modelChecksum"] == main.file_sha256(main.MODEL_PATH)
+    assert info["modelChecksum"] == digest(LEGACY_PATH)
 
 
 def test_liveness_and_readiness_endpoints(client):
@@ -63,4 +64,21 @@ def test_liveness_and_readiness_endpoints(client):
     ready = client.get("/health/ready").json()
     assert ready["status"] == "ready"
     assert ready["modelLoaded"] is True
-    assert ready["modelChecksum"] == main.model_checksum
+    assert ready["modelChecksum"] == LEGACY_DIGEST
+
+
+def test_unavailable_model_keeps_liveness_without_predicting(monkeypatch, tmp_path, prediction):
+    monkeypatch.setenv("SMARTCARE_MODEL_BUNDLE", str(tmp_path))
+    monkeypatch.setenv("SMARTCARE_MODEL_VERSION", "bad")
+    monkeypatch.setenv("SMARTCARE_MODEL_MANIFEST_SHA256", "a" * 64)
+    with TestClient(main.app) as client:
+        assert client.get("/health/live").status_code == 200
+        assert client.get("/health/ready").status_code == 503
+        assert client.get("/model-info").status_code == 503
+        assert client.post("/predict", json=prediction).status_code == 503
+
+
+def test_bounded_request_body_checks_streamed_payloads(client):
+    chunks = (part for part in (b" " * 5000, b" " * 5000))
+    response = client.post("/predict", content=chunks, headers={"content-type": "application/json"})
+    assert response.status_code == 413

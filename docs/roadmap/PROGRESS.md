@@ -1,5 +1,7 @@
 # SmartCare roadmap progress
 
+The December 7 hardening was based on `026de74` and used TASK 03's separate-JVM topology. The December 11 recovery branch integrates the hardening against `22b01f3`, preserving main's single-JVM topology and Web Push. The [historical report](../mlops-release-report.md) gives the earlier evidence. See the [current runbook](../../deploy/README.md) for the release candidate.
+
 Driven by [`docs/prompts/2026-12-roadmap-master-prompt.md`](../prompts/2026-12-roadmap-master-prompt.md).
 One task per pull request, in the order below. Every task PR updates this file.
 

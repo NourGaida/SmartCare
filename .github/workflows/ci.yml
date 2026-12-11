@@ -35,7 +35,7 @@ jobs:
             -p 1883:1883 \
             -v "${{ github.workspace }}/iot/broker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
             eclipse-mosquitto:2.0.21
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if docker exec smartcare-mosquitto \
               mosquitto_pub -t smartcare/health/probe -m ok -q 1; then
               exit 0
@@ -167,22 +167,60 @@ jobs:
     name: Rule detection, ML inference and broker policy tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: iot/mlops/requirements-*.txt
 
       - name: Install pinned test dependencies
-        run: python -m pip install -r iot/mlops/requirements-test.txt
+        run: python -m pip install -r iot/mlops/requirements-ci.txt
+
+      - name: Check Python code and formatting
+        run: |
+          files=(iot/mlops/{acquire_bidmc,benchmark_http,data_pipeline,experiment,features,model_artifacts,observability,registry}.py iot/mlops/api/{main,mqtt_inference}.py)
+          ruff check --isolated "${files[@]}"
+          ruff format --isolated --check "${files[@]}"
 
       - name: Test rule detection, ML inference and the broker ACL contract
         env:
           # Opt in to the CPU timing test so that no test is skipped (p95 gate: 500 ms).
           SMARTCARE_MEASURE_INFERENCE: '1'
         run: >-
-          python -m pytest -ra --junitxml=pytest-report.xml
+          python -m coverage run --source=iot.mlops,iot.detection -m pytest -ra --junitxml=pytest-report.xml
           iot/detection/tests iot/mlops/tests deploy/tests/test_broker_security.py
+
+      - name: Verify and track a small deterministic dataset and model
+        env:
+          MLFLOW_DISABLE_AGENT_HINT: '1'
+        run: |
+          python -m coverage run -a --source=iot.mlops,iot.detection -m iot.mlops.data_pipeline \
+            --config iot/mlops/config/ci-synthetic.json --output iot/mlops/work/ci-data
+          for algorithm in isolation_forest rule; do
+            python -m coverage run -a --source=iot.mlops,iot.detection -m iot.mlops.experiment --dataset iot/mlops/work/ci-data \
+              --output iot/mlops/work/ci-model --algorithm "$algorithm"
+          done
+
+      - name: Scan Python dependencies
+        run: pip-audit --requirement iot/mlops/requirements-train.txt --format json --output python-vulnerabilities.json
+
+      - name: Publish Python coverage and safe experiment evidence
+        if: always()
+        run: python -m coverage xml -o python-coverage.xml
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: smartcare-python-evidence
+          path: |
+            pytest-report.xml
+            python-coverage.xml
+            python-vulnerabilities.json
+            iot/mlops/work/ci-model/*/evaluation.json
+            iot/mlops/work/ci-model/*/evaluation.png
+            iot/mlops/work/ci-model/*/model-manifest.json
 
       - name: Fail when tests are skipped
         run: |
@@ -217,8 +255,13 @@ jobs:
 
       - name: Lint deployment scripts
         run: |
-          for f in deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/push/*.sh; do bash -n "$f"; done
-          shellcheck --severity=error deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/push/*.sh
+          for f in deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/*.sh deploy/tests/push/*.sh; do bash -n "$f"; done
+          shellcheck --severity=error deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/*.sh deploy/tests/push/*.sh
+          bash deploy/tests/release-health.sh
+          python3 -m unittest discover -s deploy/tests -p test_release_manifest.py
+
+      - name: Test Certbot hook construction and keystore restoration
+        run: bash deploy/tests/certificate-hook.sh
 
       - name: Every pinned image tag exists (no "latest")
         run: |
@@ -237,15 +280,31 @@ jobs:
             MONGO_ROOT_USERNAME=x MONGO_ROOT_PASSWORD=x MONGO_APP_PASSWORD=x \
             MQTT_API_PASSWORD=x MQTT_DETECTOR_PASSWORD=x MQTT_ML_PASSWORD=x > ci.env
           docker compose --env-file deploy/versions.env --env-file ci.env -f deploy/docker-compose.yml --profile ml config --quiet
+          SMARTCARE_GRAFANA_PASSWORD=ci-test-only docker compose --env-file deploy/versions.env --env-file ci.env \
+            -f deploy/docker-compose.yml -f deploy/compose.monitoring.yml --profile ml --profile monitoring config --quiet
 
-      - name: Build the WildFly image (applies smartcare-native.cli to the real server)
-        run: docker build -f deploy/wildfly/Dockerfile --build-arg WILDFLY_IMAGE="$(grep '^WILDFLY_IMAGE=' deploy/versions.env | cut -d= -f2)" -t smartcare/wildfly-native:ci .
+      - name: Scan tracked content for secrets
+        if: always()
+        run: |
+          mkdir -p scan-results
+          git ls-files -z | tar --null -T - -cf "$RUNNER_TEMP/smartcare-scan.tar"
+          mkdir -p "$RUNNER_TEMP/smartcare-scan"
+          tar -xf "$RUNNER_TEMP/smartcare-scan.tar" -C "$RUNNER_TEMP/smartcare-scan"
+          docker run --rm -v "$RUNNER_TEMP/smartcare-scan:/src:ro" -v "$PWD/scan-results:/out" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 dir /src --config /src/.gitleaks.toml \
+              --redact=100 --report-format json --report-path /out/gitleaks.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: smartcare-security-scans
+          path: scan-results/*.json
 
   release-smoke:
     name: Release bundle on the native stack (HTTPS, IAM, MQTT, rollback)
     needs: [java, deploy-config]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
 
@@ -285,13 +344,19 @@ jobs:
             echo "MQTT_DETECTOR_PASSWORD=$(secret)"
             echo "MQTT_ML_PASSWORD=$(secret)"
           } > "$data/smartcare.env"
-          echo "SMARTCARE_DATA_DIR=$data" >> "$GITHUB_ENV"
-          echo "DEVICE_PASSWORD=$device_password" >> "$GITHUB_ENV"
-          echo "PUSH_CI_DIR=$RUNNER_TEMP/push-ci" >> "$GITHUB_ENV"
-          echo "COMPOSE=docker compose --env-file deploy/versions.env --env-file $data/smartcare.env -f deploy/docker-compose.yml -f deploy/tests/push/compose.yml" >> "$GITHUB_ENV"
+          {
+            echo "SMARTCARE_DATA_DIR=$data"
+            echo "DEVICE_PASSWORD=$device_password"
+            echo "PUSH_CI_DIR=$RUNNER_TEMP/push-ci"
+            echo "COMPOSE=docker compose --env-file deploy/versions.env --env-file $data/smartcare.env -f deploy/docker-compose.yml -f deploy/tests/push/compose.yml"
+          } >> "$GITHUB_ENV"
 
       - name: Generate throwaway VAPID, browser keys and isolated HTTPS trust
-        run: bash deploy/tests/push/prepare-ci.sh
+        run: |
+          bash deploy/tests/push/prepare-ci.sh
+          bash deploy/tests/prepare-native-tls.sh
+          sudo chown 1000 "$SMARTCARE_DATA_DIR/tls/keystore.p12"
+          echo "SMARTCARE_SMOKE_CA=$SMARTCARE_DATA_DIR/tls/ca.crt" >> "$GITHUB_ENV"
 
       - name: Broker accounts (service accounts + one device)
         # The runner's sudo ignores -E, so pass the one variable the script needs explicitly.
@@ -303,7 +368,7 @@ jobs:
       - name: Deploy the bundle with the production script
         run: |
           set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
-          SMARTCARE_VERIFY_TLS=false EXPECTED_SHA="$GITHUB_SHA" deploy/scripts/deploy-release.sh release
+          SMARTCARE_RELEASE_SMOKE=true EXPECTED_SHA="$GITHUB_SHA" deploy/scripts/deploy-release.sh release
 
       - name: End-to-end patient flow through IAM, API and direct MQTT ingestion
         run: |
@@ -311,7 +376,7 @@ jobs:
           set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
           base=https://localhost
           jar=$(mktemp)
-          c() { curl -sS --insecure --noproxy '*' --max-time 15 --cookie "$jar" --cookie-jar "$jar" "$@"; }
+          c() { curl -sS --cacert "$SMARTCARE_SMOKE_CA" --noproxy '*' --max-time 15 --cookie "$jar" --cookie-jar "$jar" "$@"; }
           json() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 
           echo "signup and login through /iam"
@@ -357,7 +422,7 @@ jobs:
           $COMPOSE run --rm --no-deps -w /app/iot/simulator detector \
             python simulator.py --host smartcare-mosquitto --scenario normal \
             --device-id sc-ci-001 --username sc-ci-001 --password "$DEVICE_PASSWORD"
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             rows=$(c -f "$base/smartcare/api/me/measurements" | json '["measurements"].__len__()')
             [ "$rows" -gt 0 ] && break; sleep 2
           done
@@ -389,6 +454,32 @@ jobs:
           docker logs smartcare-detector > detector.log 2>&1
           grep -q 'Subscribed to smartcare/v1/persisted/+' detector.log
 
+          echo "the optional ML service reports unavailable and protects its portal routes before activation"
+          c -f "$base/smartcare/api/ml/model-status" | json '["available"]' | grep -qx False
+          for route in me/predictions ml/model-status; do
+            test "$(curl -sS --insecure --noproxy '*' --max-time 15 -o /dev/null -w '%{http_code}' "$base/smartcare/api/$route")" = 401
+          done
+
+          echo "score a fresh simulator boot and read its experimental predictions with an IAM session"
+          $COMPOSE --profile ml up -d --build ml-api ml-consumer
+          for _ in $(seq 1 45); do
+            if docker exec smartcare-ml-consumer python -c 'import urllib.request as u; assert b"smartcare_ml_worker_mqtt_connected 1" in u.urlopen("http://localhost:9101/metrics", timeout=2).read()' \
+                && c -f "$base/smartcare/api/ml/model-status" | json '["available"]' | grep -qx True; then break; fi
+            sleep 2
+          done
+          c -f "$base/smartcare/api/ml/model-status" | json '["available"]' | grep -qx True
+          docker exec smartcare-ml-api python -c 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:8001/model-info", timeout=3).read().decode())' > "$RUNNER_TEMP/tested-model.json"
+          $COMPOSE run --rm --no-deps -w /app/iot/simulator detector \
+            python simulator.py --host smartcare-mosquitto --scenario normal \
+            --device-id sc-ci-001 --username sc-ci-001 --password "$DEVICE_PASSWORD"
+          for _ in $(seq 1 25); do
+            predictions=$(c -f "$base/smartcare/api/me/predictions")
+            if python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["experimental"] and any(not row["clinicalAlert"] and row["modelVersion"] for row in p["predictions"])' <<< "$predictions"; then break; fi
+            sleep 2
+          done
+          python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["experimental"] and any(not row["clinicalAlert"] and row["modelVersion"] for row in p["predictions"])' <<< "$predictions"
+          $COMPOSE --profile ml stop ml-api ml-consumer
+
           echo "anonymous broker access is refused"
           if docker exec smartcare-mosquitto mosquitto_pub -h 127.0.0.1 -t smartcare/v1/raw/sc-ci-001 -m x -q 1; then
             echo "::error::anonymous MQTT publish was accepted"; exit 1
@@ -409,10 +500,12 @@ jobs:
       - name: HTTPS, HSTS and redirect behaviour of the native listener
         run: |
           set -euo pipefail
-          h() { curl -sS --insecure --noproxy '*' -o /dev/null -D - "$@" | tr -d '\r'; }
-          h http://localhost/smartcare/frontends/frontoffice/ | tee http.txt
+          h() { curl -sS --cacert "$SMARTCARE_SMOKE_CA" --noproxy '*' -o /dev/null -D - "$@" | tr -d '\r'; }
+          h 'http://localhost/smartcare/frontends/frontoffice/?smoke=redirect' > http.txt
           grep -qE '^HTTP/[0-9.]+ 30[1278]' http.txt
-          grep -qi '^location: https://localhost/smartcare/frontends/frontoffice/' http.txt
+          grep -qix 'location: https://localhost/smartcare/frontends/frontoffice/?smoke=redirect' http.txt
+          curl -fsSL --max-redirs 2 --max-time 10 --noproxy '*' --cacert "$SMARTCARE_SMOKE_CA" \
+            -o /dev/null 'http://localhost/smartcare/frontends/frontoffice/?smoke=redirect'
           # Every response is captured to a file before grep reads it: under pipefail,
           # "producer | grep -q" fails at random when grep exits on the first match while the
           # producer is still writing ("tr: write error: Broken pipe").
@@ -421,11 +514,13 @@ jobs:
             grep -qi '^strict-transport-security: max-age=' hsts.txt || { echo "::error::no HSTS on $path"; exit 1; }
           done
           h https://localhost/ > root.txt
-          grep -qi '^location: /smartcare/frontends/frontoffice/' root.txt
+          grep -qix 'location: /smartcare/frontends/frontoffice/' root.txt
           h -X POST https://localhost/iam/api/internal/sessions/introspect > introspect.txt
           grep -qE '^HTTP/[0-9.]+ 404' introspect.txt
-          echo | openssl s_client -connect localhost:443 -tls1_3 > tls13.txt 2>/dev/null
-          grep -q 'TLSv1.3' tls13.txt
+          for version in tls1_2 tls1_3; do
+            openssl s_client -connect localhost:443 -servername localhost -verify_hostname localhost \
+              -verify_return_error -CAfile "$SMARTCARE_SMOKE_CA" "-$version" </dev/null >/dev/null
+          done
           # Accepted means: openssl completes the handshake AND reports a cipher (as before).
           # A refused handshake exits non-zero and may still print "Cipher is (NONE)".
           if echo | openssl s_client -connect localhost:443 -tls1_1 > tls11.txt 2>/dev/null && grep -q 'Cipher is' tls11.txt; then
@@ -436,17 +531,82 @@ jobs:
         run: |
           set -euo pipefail
           set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          export SMARTCARE_RELEASE_SMOKE=true
+          deploy/scripts/deploy-release.sh release
           cp -r release broken
           printf 'not a war' > broken/api-1.0.war
           sed -i "s/$GITHUB_SHA/0000000000000000000000000000000000000000/" broken/release.json
           (cd broken && sha256sum core-1.0.jar api-1.0.war iam-1.0.war release.json > SHA256SUMS)
-          if SMARTCARE_VERIFY_TLS=false deploy/scripts/deploy-release.sh broken; then
+          if deploy/scripts/deploy-release.sh broken; then
             echo "::error::a broken release was accepted"; exit 1
           fi
           test "$(basename "$(readlink -f "$SMARTCARE_DATA_DIR/releases/current")")" = "$GITHUB_SHA"
-          curl -fsS --insecure --noproxy '*' https://localhost/smartcare/api/health > health.json
+          curl -fsS --cacert "$SMARTCARE_SMOKE_CA" --noproxy '*' https://localhost/smartcare/api/health > health.json
           grep -q '"status":"ok"' health.json
           grep -q "rollback-from=0000000000000000000000000000000000000000 restored=$GITHUB_SHA" "$SMARTCARE_DATA_DIR/releases/history.log"
+
+      - name: Record the runtime that passed native smoke
+        run: python3 deploy/scripts/release-manifest.py capture release "$GITHUB_WORKSPACE" --tested-model "$RUNNER_TEMP/tested-model.json"
+
+      - name: Scan the installed packages of the tested runtime images
+        run: |
+          set -euo pipefail
+          mkdir -p scan-results "$RUNNER_TEMP/trivy-cache"
+          container=
+          trap 'if [ -n "$container" ]; then docker rm "$container" >/dev/null; fi' EXIT
+          failed=0
+          for role in detector ml-api wildfly; do
+            image=$(python3 -c 'import json, sys; print(json.load(open("release/runtime.json"))["images"][sys.argv[1]])' "$role")
+            rootfs="$RUNNER_TEMP/rootfs-$role"
+            mkdir "$rootfs"
+            container=$(docker create "$image")
+            docker export "$container" | tar --extract --file - --no-same-owner --directory "$rootfs"
+            docker rm "$container" >/dev/null
+            container=
+            docker run --rm -v "$rootfs:/scan:ro" -v "$PWD/scan-results:/out" \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" aquasec/trivy:0.69.3 rootfs --timeout 15m \
+              --no-progress --scanners vuln --severity HIGH,CRITICAL \
+              --exit-code 1 --format json --output "/out/$role.json" /scan || failed=1
+          done
+          exit "$failed"
+
+      - name: Upload the runtime vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smartcare-runtime-security-scans
+          path: scan-results/*.json
+          if-no-files-found: ignore
+
+      - name: Export the tested and scanned application images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          mapfile -t images < <(python3 -c 'import json; m=json.load(open("release/runtime.json"))["images"]; print(*(m[k] for k in ("wildfly","detector","ml-api")),sep="\n")')
+          test "${#images[@]}" -eq 3
+          docker image save "${images[@]}" | gzip -1 > runtime-images.tar.gz
+          sha256sum runtime-images.tar.gz > release/runtime-images.sha256
+
+      - name: Publish exact-SHA runtime manifest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartcare-runtime-${{ github.sha }}
+          path: |
+            release/runtime.json
+            release/runtime-images.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish tested runtime images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartcare-runtime-images-${{ github.sha }}
+          path: runtime-images.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Container logs
         if: failure()
