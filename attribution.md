@@ -6,6 +6,22 @@ L'équipe n'a pas conservé tous les prompts historiques ni les identifiants exa
 
 Ce document est un livrable obligatoire, mis à jour à chaque sprint. Il présente l'origine du code, les outils d'assistance utilisés et les contributions de l'équipe.
 
+## Récupération et corrections du 11 décembre 2026
+
+Nour Gaïda a autorisé l'utilisation d'OpenAI Codex pour récupérer et transposer
+les commits locaux du 7 décembre, résoudre les conflits avec `main`, corriger la
+persistance des prédictions, le renouvellement TLS et la procédure de livraison,
+exécuter les tests et rédiger les preuves. Les 18 commits d'origine conservent
+leur auteur et leur date. Les ajouts du 11 décembre résultent de cette séance
+assistée et sont identifiés dans les commits et le rapport de validation.
+L'approbation par l'équipe et l'enseignant reste à documenter.
+
+Les travaux initiaux de novembre, la récupération du 7 décembre et la référence
+Git imbriquée du 8 décembre sont distingués dans le
+[rapport individuel](docs/contributions/NOUR_GAIDA_SMARTCARE.md). Les
+déclarations d'utilisation des outils des phases précédentes restent dans
+l'historique du projet.
+
 ---
 
 ## 👥 1. Identification de l'Équipe
