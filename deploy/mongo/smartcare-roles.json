@@ -22,6 +22,7 @@
         { "collection": "ml_predictions", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
         { "collection": "alerts", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
         { "collection": "simulation_runs", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
+        { "collection": "push_subscriptions", "actions": ["find", "insert", "update", "remove", "createCollection", "collMod", "createIndex", "dropIndex", "listIndexes"] },
         { "collection": "user_directory", "actions": ["find"] },
         { "collection": "audit_events", "actions": ["insert"] }
       ]

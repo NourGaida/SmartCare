@@ -15,6 +15,30 @@ One task per pull request, in the order below. Every task PR updates this file.
 | Server inputs (`SERVER_HOST`, `SSH_KEY_PATH`, `DOMAIN`, `LIGHTSAIL_RAM_GB`, `LETSENCRYPT_EMAIL`) | to be asked at TASK 02; secrets are never written here |
 | `LLM_APPROVED` | `no`: tasks 11 to 13 are skipped until the supervisor approves the AI layer |
 
+## Task 07B implementation (2026-12-07)
+
+`feat/web-push` was created from verified main `2c84e14`. Backend and frontend implementation
+and focused tests are complete; real-browser delivery and full-stack verification remain
+pending. See [ADR-0016](../decisions/ADR-0016-web-push.md) and
+[evidence](../evidence/2026-12-web-push-backend/README.md). Nothing was committed, pushed or deployed.
+
+The frontend follow-up adds permission-on-click shared switches, ID-only subscription tracking,
+ordered sign-out cleanup, generic worker notifications and a real staff `#alerts` route.
+See the [frontend guide](../frontend/web-push.md) and
+[frontend evidence](../evidence/2026-12-web-push-frontend/README.md). Deployment work was not performed.
+
+Inspection correction: Task 04 is merged at `2c84e14`; Task 03 has eight unmerged commits on
+`origin/feat/separate-jvms` through `026de74` (its old row below is historical). Task 07's
+alert-lifecycle work remains unstarted in the inspected remote. Task 07B needs Task 03's
+subscription collection grant when the branches integrate. Existing linked worktrees were
+left untouched, and only the main checkout was used.
+
+Completion tooling adds owner-only key generation and a disposable CI HTTPS receiver that
+checks the real detector's exact stored alert payload. See [latest evidence](../evidence/2026-12-07-web-push/README.md)
+and [local draft PR](../PR-web-push.md). Local Java/frontend/fixture checks pass; hosted CI
+and complete release smoke have not run. Web Push remains **UNVERIFIED** until real-device
+evidence exists. Production operations remain with the deployment owner.
+
 ## Tasks
 
 | # | Task | Branch | Status | PR | Date | Note |

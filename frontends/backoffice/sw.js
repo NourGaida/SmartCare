@@ -1,5 +1,5 @@
 // Exact static allowlist only: no API, WebSocket, session, CSV or measurement caching.
-const CACHE = 'smartcare-supervision-static-v10';
+const CACHE = 'smartcare-supervision-static-v12';
 const STATIC = [
   '../shared/predictions.mjs',
   'index.html', 'styles.css', '../backoffice/server-care.mjs',
@@ -9,7 +9,7 @@ const STATIC = [
   '../frontoffice/fonts/dm-sans-latin-v17.woff2', '../frontoffice/fonts/dm-sans-latin-ext-v17.woff2',
   '../frontoffice/fonts/manrope-latin-v23.woff2', '../frontoffice/fonts/manrope-latin-ext-v23.woff2',
   '../shared/portal.mjs', '../shared/server-mode.mjs',
-  '../shared/server-portal.mjs', '../shared/server-auth.mjs', '../shared/care-api.mjs',
+  '../shared/server-portal.mjs', '../shared/server-auth.mjs', '../shared/care-api.mjs', '../shared/push.mjs',
   '../shared/connected-views.mjs', '../shared/connectivity.mjs', '../shared/domain.mjs',
   '../shared/poll-care.mjs', '../shared/scenario-view.mjs',
   '../shared/ui.mjs', '../shared/forms.css'
@@ -27,6 +27,36 @@ async function precacheStatic() {
 
 self.addEventListener('install', event => {
   event.waitUntil(precacheStatic().then(() => self.skipWaiting()));
+});
+
+self.addEventListener('push', event => {
+  let alertId;
+  try {
+    const value = event.data?.json()?.alertId;
+    if (typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) alertId = value;
+  } catch { }
+  event.waitUntil(self.registration.showNotification('SmartCare: a new alert needs your attention.', {
+    ...(alertId ? { tag: alertId, data: { alertId } } : {}),
+    icon: new URL('icon-192.png', self.registration.scope).href
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const scope = new URL(self.registration.scope);
+    const destination = new URL('./#alerts', scope).href;
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of windows) {
+      const url = new URL(client.url);
+      if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) continue;
+      try {
+        const navigated = await client.navigate(destination);
+        if (navigated) { await navigated.focus(); return; }
+      } catch { }
+    }
+    await self.clients.openWindow(destination);
+  })());
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys

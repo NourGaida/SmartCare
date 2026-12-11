@@ -1,0 +1,5 @@
+Trace the existing demo alert 5551ce6a-9c12-5aab-ac97-fe8519a9f50c. The patient portal showed “Notifications: on” in Chrome. I closed only the SmartCare tab, kept Chrome running, triggered the alert, and checked Windows Notification Center. It showed “No new notifications.”\
+\
+Using the running local demo, check whether this alert belongs to the signed-in synthetic patient, whether that patient had an eligible subscription, and whether the push worker attempted delivery. Inspect available worker logs, admin push counters, and the subscription’s lastSuccessAt. Report the provider HTTP status if recorded. Keep endpoints, keys, and authorization headers private. Distinguish evidence for this specific alert from cumulative counters.\
+\
+If the provider accepted the push, help me test Chrome’s service-worker notification display separately. If the existing evidence cannot identify where delivery stopped, capture a baseline and run one controlled retry. Preserve the demo and subscription. Tell me the first stage you can confirm failed, or exactly which stage remains unverified.

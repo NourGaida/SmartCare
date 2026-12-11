@@ -13,6 +13,8 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.HashSet;
 
 import static com.mongodb.client.model.Filters.*;
 import static com.mongodb.client.model.Projections.excludeId;
@@ -53,6 +55,21 @@ public class CareRepository {
     public boolean isAssigned(String professionalId, String patientId) {
         return assignments.find(and(eq("professionalId", professionalId), eq("patientId", patientId)))
                 .projection(include("_id")).first() != null;
+    }
+
+    /** Current membership, never a payload-supplied patient or a cached session role. */
+    public Set<String> pushRecipients(String patientId) {
+        if (patientId == null || findPatient(patientId).isEmpty()) return Set.of();
+        Set<String> recipients = new HashSet<>();
+        recipients.add(patientId);
+        List<String> professionals = assignments.find(eq("patientId", patientId))
+                .map(row -> row.getString("professionalId")).into(new ArrayList<>());
+        if (!professionals.isEmpty()) {
+            users.find(and(in("userId", professionals), eq("role", "PROFESSIONAL"), eq("active", true)))
+                    .projection(fields(excludeId(), include("userId")))
+                    .forEach(row -> recipients.add(row.getString("userId")));
+        }
+        return Set.copyOf(recipients);
     }
 
     public Optional<Patient> findPatient(String patientId) {

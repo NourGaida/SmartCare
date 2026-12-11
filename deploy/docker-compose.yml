@@ -49,8 +49,13 @@ services:
       # 0 = off (default): every request is checked with IAM, so a logout takes effect at once.
       # Do not enable in production without approval (ADR-0017, decision D10).
       SMARTCARE_INTROSPECTION_CACHE_TTL_SECONDS: ${SMARTCARE_INTROSPECTION_CACHE_TTL_SECONDS:-0}
-      # Own account (role smartcareApi): its collections, find on user_directory, insert on audit_events.
+      # Own account (role smartcareApi): API and push collections, find on user_directory, insert on audit_events.
       MONGODB_URI: mongodb://smartcare-api:${MONGO_API_PASSWORD:?}@smartcare-mongodb:27017/smartcare?authSource=smartcare
+      # Optional Web Push: missing either key disables its routes and queue.
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      PUSH_ENDPOINT_ALLOWLIST: ${PUSH_ENDPOINT_ALLOWLIST:-}
       MONGODB_DATABASE: smartcare
       MQTT_BROKER_URL: tcp://smartcare-mosquitto:1883
       MQTT_CLIENT_ID: smartcare-api

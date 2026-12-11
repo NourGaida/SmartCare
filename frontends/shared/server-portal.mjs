@@ -1,4 +1,6 @@
 import { createServerAuth } from './server-auth.mjs';
+import { createCareApi } from './care-api.mjs';
+import { createPush, mountPushSwitches, signOutWithPush } from './push.mjs';
 
 // Care data comes from the API WAR (/smartcare/api/ beside the PWA, or /api/ behind the
 // local Nginx profile); identity always comes from the IAM WAR at /iam/api/ on the same
@@ -12,6 +14,7 @@ export function serverBaseUrls(moduleUrl = import.meta.url) {
 
 export function mountServerPortal(portal, {
   auth,
+  pushFactory = createPush,
   loadPatientHistory = () => import('../frontoffice/server-history.mjs'),
   loadStaffCare = () => import('../backoffice/server-care.mjs')
 } = {}) {
@@ -61,6 +64,10 @@ export function mountServerPortal(portal, {
 
   let currentSession = null;
   let workspace = null;
+  let push = null;
+  let pushSwitches = null;
+  let signingOut = null;
+  let resumeAlerts = window.location?.hash === '#alerts';
   function showSignup(open) {
     if (!signup || !signupLink) return;
     form.hidden = open;
@@ -72,7 +79,11 @@ export function mountServerPortal(portal, {
     }
   }
 
-  function showLogin(note) {
+  function showLogin(note, { resume = true } = {}) {
+    if (resume && window.location?.hash === '#alerts') resumeAlerts = true;
+    if (!resume) resumeAlerts = false;
+    pushSwitches?.dispose(); pushSwitches = null;
+    push?.dispose(); push = null;
     currentSession = null;
     workspace?.dispose(); workspace = null;
     heading.textContent = ''; details.textContent = '';
@@ -85,11 +96,24 @@ export function mountServerPortal(portal, {
     form.elements.namedItem('email').focus();
   }
   async function signOut() {
-    await auth.signOut(currentSession);
-    showLogin('Signed out.');
+    if (signingOut) return signingOut;
+    const session = currentSession;
+    signingOut = (async () => {
+      await signOutWithPush(push, () => auth.signOut(session));
+      if (currentSession === session) showLogin('Signed out.', { resume: false });
+    })();
+    try { await signingOut; } finally { signingOut = null; }
+  }
+  async function notificationControls(session, buttons) {
+    pushSwitches?.dispose(); push?.dispose();
+    const scope = new URL('./', window.location?.href || new URL('../' + portal + '/', import.meta.url)).href;
+    push = pushFactory({ api: createCareApi(apiBaseUrl, session), scope });
+    pushSwitches = mountPushSwitches(push, buttons);
+    await pushSwitches.ready;
   }
   async function showSession(session) {
     currentSession = session;
+    if (resumeAlerts) { window.history.replaceState(null, '', '#alerts'); resumeAlerts = false; }
     if (isPatientPortal || session.role === 'professional') {
       const mount = isPatientPortal ? (await loadPatientHistory()).mountServerHistory
         : (await loadStaffCare()).mountServerCare;
@@ -99,6 +123,7 @@ export function mountServerPortal(portal, {
       workspace = mount({
         session, apiBaseUrl, onSignOut: signOut, onSessionExpired: showLogin
       });
+      await notificationControls(session, [...document.querySelectorAll(isPatientPortal ? '#logout, #mobile-logout' : '#workspace [data-logout]')]);
       return;
     }
     heading.textContent = 'Signed in as ' + (session.displayName || session.userId);
@@ -109,6 +134,7 @@ export function mountServerPortal(portal, {
     form.hidden = true;
     if (signupLink) signupLink.hidden = true;
     sessionPanel.hidden = false;
+    await notificationControls(session, [logout]);
     heading.focus();
   }
 

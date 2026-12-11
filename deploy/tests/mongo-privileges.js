@@ -68,7 +68,7 @@ check('dropDatabase', false, () => sc.runCommand({ dropDatabase: 1 }));
 check('createUser', false, () => sc.runCommand({ createUser: 'privilege-probe', pwd: 'privilege-probe-pw', roles: [] }));
 
 const iamOnly = ['users', 'sessions', 'login_attempts'];
-const apiOnly = ['measurements', 'devices', 'device_ownership', 'assignments', 'ml_predictions', 'alerts', 'simulation_runs'];
+const apiOnly = ['measurements', 'devices', 'device_ownership', 'assignments', 'ml_predictions', 'alerts', 'simulation_runs', 'push_subscriptions'];
 const mine = account === 'api' ? apiOnly : iamOnly;
 const theirs = account === 'api' ? iamOnly : apiOnly;
 for (const name of mine) {

@@ -45,7 +45,12 @@ public class AlertRepository {
         return Optional.ofNullable(alerts.find(and(eq("_id", alertId), eq("patientId", patientId))).first());
     }
 
-    public void confirm(String eventId, String anomalyType, Measurement measurement, Instant startedAt) {
+    /** Internal dispatch only; browser reads must continue to use patient-scoped queries. */
+    public Optional<Document> findById(String alertId) {
+        return Optional.ofNullable(alerts.find(eq("_id", alertId)).first());
+    }
+
+    public boolean confirm(String eventId, String anomalyType, Measurement measurement, Instant startedAt) {
         var fields = new Document("patientId", measurement.patientId())
                 .append("deviceId", measurement.deviceId())
                 .append("bootId", measurement.bootId())
@@ -54,7 +59,8 @@ public class AlertRepository {
                 .append("anomalyType", anomalyType)
                 .append("source", "rule-detector");
         if (startedAt != null) fields.append("startedAt", Date.from(startedAt));
-        alerts.updateOne(eq("_id", eventId), new Document("$setOnInsert", fields), new UpdateOptions().upsert(true));
+        return alerts.updateOne(eq("_id", eventId), new Document("$setOnInsert", fields), new UpdateOptions().upsert(true))
+                .getUpsertedId() != null;
     }
 
     public void resolve(String anomalyType, Measurement measurement) {

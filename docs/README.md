@@ -1,5 +1,18 @@
 # SmartCare documentation
 
+Task 07B remains **UNVERIFIED** pending real devices. Latest:
+[completion evidence](evidence/2026-12-07-web-push/README.md),
+[device checklist](evidence/2026-12-07-web-push/device-checklist.md),
+[user manual: Notifications](user-manual.md#notifications),
+[local draft PR](PR-web-push.md).
+
+Task 07B backend: [Web Push ADR](decisions/ADR-0016-web-push.md),
+[API contract](api/contract.md), [deployment integration](../deploy/README.md),
+[local evidence](evidence/2026-12-web-push-backend/README.md).
+
+Task 07B frontend: [notification controls and routes](frontend/web-push.md),
+[frontend test evidence](evidence/2026-12-web-push-frontend/README.md).
+
 Cross-cutting documentation for the SmartCare repository. Component-specific documentation stays next to the code it describes.
 
 ## Architecture

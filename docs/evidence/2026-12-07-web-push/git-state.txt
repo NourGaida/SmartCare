@@ -1,0 +1,53 @@
+﻿git worktree list
+C:/projet cot/SmartCare            2c84e14 [feat/web-push]
+C:/projet cot/SmartCare-https-test 5535dca (detached HEAD)
+C:/projet cot/SmartCare-main-docs  8f3607f (detached HEAD)
+
+git status --short --untracked-files=normal
+ M .github/workflows/ci.yml
+ M README.md
+ M attribution.md
+ M deploy/.env.example
+ M deploy/docker-compose.yml
+ M docs/CHANGELOG.md
+ M docs/README.md
+ M docs/api/contract.md
+ M docs/implementation-status.md
+ M docs/roadmap/PROGRESS.md
+ M frontends/README.md
+ M frontends/backoffice/server-care.mjs
+ M frontends/backoffice/sw.js
+ M frontends/frontoffice/sw.js
+ M frontends/shared/care-api.mjs
+ M frontends/shared/forms.css
+ M frontends/shared/server-portal.mjs
+ M frontends/tests/frontend.test.mjs
+ M frontends/tests/patient-history.test.mjs
+ M middleware/README.md
+ M middleware/api/README.md
+ M middleware/api/src/main/java/com/smartcare/api/AdminIngestionResource.java
+ M middleware/api/src/main/java/com/smartcare/api/ingestion/DetectionEventHandler.java
+ M middleware/api/src/main/java/com/smartcare/api/persistence/AlertRepository.java
+ M middleware/api/src/main/java/com/smartcare/api/persistence/CareRepository.java
+ M middleware/api/src/main/java/com/smartcare/api/persistence/SchemaInitializer.java
+ M middleware/api/src/test/java/com/smartcare/api/IngestionHealthSourceTest.java
+ M middleware/api/src/test/java/com/smartcare/api/security/ApiAuthorizationMatrix.java
+ M middleware/api/src/test/java/com/smartcare/api/security/ApiAuthorizationMatrixTest.java
+?? deploy/README.md
+?? deploy/scripts/vapid-keys.sh
+?? deploy/tests/push/
+?? docs/PR-web-push.md
+?? docs/decisions/ADR-0016-web-push.md
+?? docs/evidence/2026-12-07-web-push/
+?? docs/evidence/2026-12-web-push-backend/
+?? docs/evidence/2026-12-web-push-frontend/
+?? docs/frontend/web-push.md
+?? docs/prompts/2026-12-07-web-push-backend.md
+?? docs/prompts/2026-12-07-web-push-completion.md
+?? docs/prompts/2026-12-07-web-push-frontend.md
+?? docs/user-manual.md
+?? frontends/shared/push.mjs
+?? frontends/tests/push.test.mjs
+?? middleware/api/src/main/java/com/smartcare/api/push/
+?? middleware/api/src/test/java/com/smartcare/api/push/
+?? middleware/api/src/test/java/com/smartcare/api/security/PushAuthorizationTest.java

@@ -20,6 +20,8 @@ final class ApiAuthorizationMatrix {
         PUBLIC,
         /** Shared operational status for authenticated portal sessions. */
         AUTHENTICATED,
+        /** Any authenticated account; ownership is always the caller's userId. */
+        SESSION,
         /** The patient's own data (/me): the session alone chooses the patient. */
         PATIENT_SELF,
         /** The professional's list of assigned patients. */
@@ -86,6 +88,10 @@ final class ApiAuthorizationMatrix {
             open("GET health/ingestion"),
             new Route("GET admin/ingestion", Access.ADMIN, 200, owner -> none(), owner -> "auditWriteFailures", List.of(),
                     null, Audit.NONE),
+            session("GET push/public-key", 200, null, Audit.NONE),
+            session("GET me/push-subscriptions", 200, null, Audit.NONE),
+            session("POST me/push-subscriptions", 200, "push.subscribe", Audit.EVERY_CALL),
+            session("DELETE me/push-subscriptions/{id}", 404, "push.unsubscribe", Audit.EVERY_CALL),
             new Route("GET patients", Access.PROFESSIONAL_LIST, 200, owner -> none(), Owner::name, List.of(),
                     "patients.list", Audit.EVERY_CALL),
             assigned("GET patients/{patientId}/measurements", "measurements.read", Owner::deviceId),
@@ -127,6 +133,14 @@ final class ApiAuthorizationMatrix {
 
     private static Route open(String key) {
         return new Route(key, Access.PUBLIC, 200, owner -> none(), null, List.of(), null, Audit.NONE);
+    }
+
+    private static Route session(String key, int status, String action, Audit audit) {
+        return new Route(key, Access.SESSION, status, owner -> new Call(
+                key.startsWith("DELETE") ? Map.of("id", "00000000-0000-4000-8000-000000000001") : Map.of(),
+                Map.of("userId", owner.patientId()), key.startsWith("POST")
+                ? com.smartcare.api.push.PushFixtures.body("https://fcm.googleapis.com/" + owner.patientId()) : null),
+                null, List.of(), action, audit);
     }
 
     private static Route assigned(String key, String action, Function<Owner, String> marker, Probe... probes) {

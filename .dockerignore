@@ -1,3 +1,4 @@
+# Runtime output and local credentials are never image build inputs.
 .git
 .tooling
 .smartcare-integration
@@ -5,12 +6,26 @@
 **/__pycache__
 **/.pytest_cache
 **/.ruff_cache
+**/node_modules
 **/target
+target
+**/.venv*
 **/.env
 **/.env.*
+**/smartcare.env
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.pfx
 certs/
 iot/mlops/data/
 iot/mlops/work/
 mlartifacts/
 mlruns/
 mlflow.db*
+.aws
+.agents
+.codex
+.claude
+**/mlflow.db*

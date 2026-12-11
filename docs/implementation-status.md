@@ -25,8 +25,32 @@ Branch `feat/mlops-production-hardening` starts at deployed two-JVM SHA `026de74
 
 ## Historical implementation status
 
-### Legend
+## Task 07B checkpoint (2026-12-07)
 
+Branch `feat/web-push`, current main baseline `2c84e14`. The metadata above and the phase
+history below describe earlier work. **Web Push remains UNVERIFIED** until physical-device
+evidence exists. Backend, shared PWA controls, owner key tooling and the isolated CI HTTPS
+smoke are implemented locally, uncommitted and unpublished. No production was accessed.
+
+Local: Maven verify BUILD SUCCESS (133 passed, 1 existing MQTT skip; Mongo-dependent classes
+did not run without Mongo), frontend 129/129, deployment Node 8/8, Linux key-file test 1/1
+including actual mode 0600. Bash syntax, YAML/Compose configuration and targeted secret
+checks passed. Hosted CI and the complete real-detector release-smoke have NOT RUN for
+this change; the local Docker engine is stopped. See [completion evidence](evidence/2026-12-07-web-push/README.md).
+
+Task 03 is still unmerged and needs the API-only subscription collection grant and its
+directory-view constructor preserved. Keep the PR draft until Task 07 merges, then adapt
+the single first-insert hook and rerun affected checks without rewriting published history.
+ADR-0016 is free on fetched main; recheck at publication. The original handoff appendix is
+unavailable; `docs/prompts/2026-12-web-push.md` has not been fabricated.
+
+Local testing follow-up: all four release-smoke assertion steps passed, including one real
+detector-created alert -> one HTTPS push -> exact decrypted stored alert ID, HTTPS checks
+and rollback. The local overlay used cached MongoDB 8.3.17 because the pinned 8.0.10 download
+failed. A separate trusted-HTTPS Windows demo is running for user observation. Real-provider
+browser delivery remains **UNVERIFIED**. [Details](evidence/2026-12-07-web-push/local-run.md).
+
+## Legend
 `PASS` verified with evidence · `PARTIAL` partly done · `FAIL` broken · `NOT IMPLEMENTED` · `BLOCKED` needs external access · `NOT VERIFIED` done but not yet exercised.
 
 ## Honest scope note

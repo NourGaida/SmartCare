@@ -280,10 +280,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test VAPID generation, isolated HTTPS push fixture and secret checks
+        run: |
+          python3 deploy/tests/push/test_vapid_permissions.py
+          node --test --test-concurrency=1 deploy/tests/push/*.test.mjs
+          node deploy/tests/push/secret-check.mjs
+
       - name: Lint deployment scripts
         run: |
-          for f in deploy/scripts/*.sh deploy/tests/*.sh deploy/wildfly/entrypoint.sh; do bash -n "$f"; done
-          shellcheck --severity=error deploy/scripts/*.sh deploy/tests/*.sh deploy/wildfly/entrypoint.sh
+          for f in deploy/scripts/*.sh deploy/tests/*.sh deploy/wildfly/entrypoint.sh deploy/tests/push/*.sh; do bash -n "$f"; done
+          shellcheck --severity=error deploy/scripts/*.sh deploy/tests/*.sh deploy/wildfly/entrypoint.sh deploy/tests/push/*.sh
 
       - name: Test Certbot hook construction and keystore restoration
         run: bash deploy/tests/certificate-hook.sh
@@ -297,6 +307,7 @@ jobs:
           grep '_IMAGE=' deploy/versions.env | cut -d= -f2 | while read -r ref; do
             echo "checking $ref"; docker manifest inspect "$ref" > /dev/null
           done
+          docker manifest inspect node:22.17.0-bookworm-slim > /dev/null
 
       - name: Validate the production Compose file
         run: |
@@ -384,6 +395,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
       - name: Download the release bundle built by this run
         uses: actions/download-artifact@v4
         with:
@@ -418,8 +438,12 @@ jobs:
           {
             echo "SMARTCARE_DATA_DIR=$data"
             echo "DEVICE_PASSWORD=$device_password"
+            echo "PUSH_CI_DIR=$RUNNER_TEMP/push-ci"
           } >> "$GITHUB_ENV"
-          echo "COMPOSE=docker compose --env-file deploy/versions.env --env-file $data/smartcare.env -f deploy/docker-compose.yml" >> "$GITHUB_ENV"
+          echo "COMPOSE=docker compose --env-file deploy/versions.env --env-file $data/smartcare.env -f deploy/docker-compose.yml -f deploy/tests/push/compose.yml" >> "$GITHUB_ENV"
+
+      - name: Generate throwaway VAPID, browser keys and isolated HTTPS trust
+        run: bash deploy/tests/push/prepare-ci.sh
 
       - name: Broker accounts (service accounts + one device)
         # The runner's sudo ignores -E, so pass the one variable the script needs explicitly.
@@ -491,6 +515,9 @@ jobs:
             --authenticationDatabase admin smartcare --eval "
               db.devices.insertOne({deviceId:'sc-ci-001',status:'ENROLLED',enrolledAt:new Date()});
               db.device_ownership.insertOne({deviceId:'sc-ci-001',patientId:'$user',validFrom:new Date(Date.now()-3600000),validTo:null});"
+
+          echo "one subscribed patient, assigned unsubscribed professional, real detector and verified HTTPS push"
+          bash deploy/tests/push/release-smoke.sh "$jar" "$user"
 
           echo "device publishes to the raw topic; Java validates and stores it"
           $COMPOSE run --rm --no-deps -w /app/iot/simulator detector \
@@ -567,6 +594,13 @@ jobs:
         run: |
           bash deploy/tests/measure-stack.sh memory after-smoke smartcare-wildfly smartcare-wildfly-iam smartcare-mongodb smartcare-mosquitto smartcare-detector
           bash deploy/tests/measure-stack.sh latency two-jvm 100
+
+      - name: Upload sanitized Web Push smoke evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-push-smoke-${{ github.sha }}
+          path: ${{ env.PUSH_CI_DIR }}/assertion.json
+          if-no-files-found: error
 
       - name: HTTPS, HSTS and redirect behaviour of the native listener
         run: |
@@ -902,8 +936,13 @@ jobs:
         run: |
           $COMPOSE ps || true
           $COMPOSE logs --no-color --tail=300 || true
-          ls -la "$SMARTCARE_DATA_DIR"/deployments-* || true
-          cat "$SMARTCARE_DATA_DIR"/deployments-*/*.failed 2>/dev/null || true
+          ls -la "$SMARTCARE_DATA_DIR/deployments" "$SMARTCARE_DATA_DIR"/deployments-* || true
+          cat "$SMARTCARE_DATA_DIR"/deployments/*.failed "$SMARTCARE_DATA_DIR"/deployments-*/*.failed 2>/dev/null || true
+
+      - name: Stop disposable smoke services
+        if: always()
+        run: |
+          if [ -n "${COMPOSE:-}" ]; then $COMPOSE down --volumes --remove-orphans; fi
 
   upgrade-drill:
     # TASK 03: the move of a running server from one JVM to two, and back, with the scripts the

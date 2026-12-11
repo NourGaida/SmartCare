@@ -61,6 +61,9 @@ class IngestionHealthSourceTest {
         assertTrue(body.contains("\"clock_not_synced\":1"), body);
         assertTrue(body.contains("\"lastRejectionReason\":\"clock_not_synced\""), body);
         assertTrue(body.contains("\"auditWriteFailures\":1"), body);
+        for (String counter : new String[] {"push_sent", "push_expired", "push_failed", "push_dropped"}) {
+            assertTrue(body.contains("\"" + counter + "\":0"), body);
+        }
         assertEquals("no-store", admin.getHeaderString("Cache-Control"));
     }
 

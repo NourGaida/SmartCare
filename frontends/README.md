@@ -1,5 +1,17 @@
 # SmartCare — frontoffice et backoffice
 
+## Task 07B notifications
+
+Both connected apps have a shared accessible notification switch beside Sign out, on desktop
+and mobile. Permission is requested only after a user click. Sign out cleans the current app's
+server subscription and browser subscription before ending the IAM session. Both apps now have
+an authenticated `#alerts` destination; the staff view uses current assigned-patient APIs.
+See the [Web Push guide](../docs/frontend/web-push.md) for states, Home Screen requirements,
+failure behavior and the narrow exception allowing storage of an opaque subscription ID only.
+
+Frontend checks run with `node --test --test-concurrency=1 frontends/tests/*.test.mjs` (on
+PowerShell, expand the files with `Get-ChildItem`). Real browsers and live delivery are UNVERIFIED.
+
 Deux applications HTML/CSS/JavaScript natifs, sans installation npm ni compilation.
 
 Ouvrir les portails depuis WildFly avec la [procédure du parcours connecté](../docs/connected-care.md).
