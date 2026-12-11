@@ -4,6 +4,7 @@ import com.smartcare.core.persistence.MongoProvider;
 
 import com.mongodb.ErrorCategory;
 import com.mongodb.MongoWriteException;
+import com.mongodb.WriteConcern;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.smartcare.api.ingestion.PredictionStore;
@@ -53,7 +54,8 @@ public class MlPredictionRepository implements PredictionStore {
     }
 
     MlPredictionRepository(MongoDatabase database, SchemaInitializer schemaInitializer) {
-        this.collection = database.getCollection(SchemaInitializer.ML_PREDICTIONS);
+        this.collection = database.getCollection(SchemaInitializer.ML_PREDICTIONS)
+                .withWriteConcern(WriteConcern.JOURNALED);
         this.schemaInitializer = schemaInitializer;
     }
 

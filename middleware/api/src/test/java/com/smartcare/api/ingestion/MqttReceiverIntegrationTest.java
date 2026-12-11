@@ -120,11 +120,10 @@ class MqttReceiverIntegrationTest {
     }
 
     @Test
-    void retriesTransientPredictionPersistenceOutsideTheMqttCallback() throws Exception {
+    void brokerRedeliversUnacknowledgedPredictionAfterSubscriberRestart() throws Exception {
         Assumptions.assumeTrue(brokerReachable(), "Mosquitto test listener is unavailable");
         IngestionConfig config = new IngestionConfig(true, BROKER_URL, "smartcare/v1/raw/#",
                 "receiver-" + UUID.randomUUID(), null, null, 1, true, Set.of("synced"));
-        IngestionCounters counters = new IngestionCounters();
         AtomicInteger attempts = new AtomicInteger();
         AtomicInteger stored = new AtomicInteger();
         PredictionMessageHandler handler = new PredictionMessageHandler(prediction -> {
@@ -132,21 +131,25 @@ class MqttReceiverIntegrationTest {
             stored.incrementAndGet();
             return SaveResult.SAVED;
         });
-        MqttReceiver receiver = new MqttReceiver(config, new MeasurementMessageHandler(m -> SaveResult.SAVED, config),
-                counters, null, handler, new SequenceTracker());
+        PredictionSubscriber beforeRestart = new PredictionSubscriber(config, handler);
+        PredictionSubscriber afterRestart = new PredictionSubscriber(config, handler);
         MqttClient producer = new MqttClient(BROKER_URL, "predictor-" + UUID.randomUUID(), new MemoryPersistence());
         try {
             producer.connect(connectOptions());
-            receiver.start();
-            waitUntil(() -> counters.snapshot().connected(), 10_000L);
+            beforeRestart.connectIfNeeded();
             byte[] prediction = """
                     {"predictionId":"p1_fixture","deviceId":"fixture","mode":"shadow","anomalyScore":0.15}
                     """.getBytes(StandardCharsets.UTF_8);
             producer.publish(PredictionMessageHandler.PREDICTIONS_TOPIC, prediction, 1, false);
+            waitUntil(() -> attempts.get() == 1, 10_000L);
+            assertEquals(0, stored.get());
+            beforeRestart.close();
+            afterRestart.connectIfNeeded();
             waitUntil(() -> stored.get() == 1, 10_000L);
             assertEquals(2, attempts.get());
         } finally {
-            receiver.stop();
+            beforeRestart.close();
+            afterRestart.close();
             closeQuietly(producer);
         }
     }
