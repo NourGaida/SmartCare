@@ -1,1 +1,2 @@
-- targets: [https://smartcare-health.me/smartcare/api/health]
+# Configure this file with a trusted HTTPS health URL for the local or staging environment.
+[]

@@ -1,6 +1,6 @@
 # SmartCare roadmap progress
 
-TASK 04 is in `origin/main` at `2c84e14`. The production handover identifies the deployed TASK 03 SHA as `026de74`. The integration branch builds on that SHA and covers the ML portions of tasks 05, 08, 09 and 10. The release report records separate implementation, test and deployment states. [Release report](../mlops-release-report.md)
+The December 11 recovery branch integrates the MLOps hardening and Web Push against the latest main baseline while retaining TASK 03's separate-JVM production topology. The [historical report](../mlops-release-report.md) gives the earlier evidence. See the [current runbook](../../deploy/README.md) for the release candidate.
 
 Driven by [`docs/prompts/2026-12-roadmap-master-prompt.md`](../prompts/2026-12-roadmap-master-prompt.md).
 One task per pull request, in the order below. Every task PR updates this file.

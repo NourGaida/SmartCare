@@ -56,7 +56,7 @@ The backend is split into two independently deployed WARs over one shared librar
 
 ### Services at runtime
 
-The production stack uses independent Edge/API and IAM WildFly JVMs. Undertow and Elytron serve native HTTPS at `smartcare-health.me`. MongoDB, Mosquitto, management and IAM introspection use private interfaces. The production handover records Let's Encrypt, SSL Labs A+, DNSSEC, CAA and HSTS for the deployed baseline. Experimental ML uses an optional Compose profile. [Deployment runbook](deploy/README.md)
+This release candidate uses independent Edge/API and IAM WildFly JVMs. Undertow and Elytron serve native HTTPS at `smartcare-health.me`; MongoDB, Mosquitto, management and IAM introspection use private interfaces. The production handover records Let's Encrypt, SSL Labs A+, DNSSEC, CAA and HSTS for the deployed baseline. Experimental ML uses an optional Compose profile. [Deployment runbook](deploy/README.md)
 
 ```mermaid
 flowchart LR
@@ -92,7 +92,7 @@ flowchart LR
     Consumer -.->|"ml/predictions"| MQ
 ```
 
-The API validates each simulator message, resolves the stored owner and deduplicates the MongoDB write. The integration release records pending publication with the measurement insert and clears the marker after MQTT acknowledgement. Independent rule and shadow ML consumers publish their results for storage. The edge forwards sign-in to IAM and verifies sessions before serving private data. [Retired Node-RED flow](docs/archive/node-red-gateway/)
+The API validates simulator messages, resolves the stored owner and deduplicates MongoDB writes. Pending publication is recorded with each measurement insert and cleared after MQTT acknowledgement. A dedicated broker session acknowledges experimental predictions only after their journaled MongoDB writes; independent rule and shadow ML consumers publish their results for storage. The edge forwards sign-in to IAM and verifies sessions before serving private data. [Retired Node-RED flow](docs/archive/node-red-gateway/)
 
 ### From code to deployment
 
@@ -467,7 +467,7 @@ The release bundle `smartcare-release-<sha>` contains `core-1.0.jar`, `api-1.0.w
 
 ## Security, limitations and roadmap
 
-**Production profile:** WildFly is the only public service (port 80 for ACME and redirects, 443 for HTTPS with HSTS). MongoDB and Mosquitto stay on the private Compose network, and the Mosquitto host port binds to `127.0.0.1` unless physical devices must connect. The production broker disables anonymous access and gives each service and device its own account; the ACL limits each identity to its topics, and the ML account can only read persisted readings and write predictions. MongoDB uses a least-privilege application user. Secrets come from the host environment file and GitHub environment secrets, never from the repository. [Broker ACL](deploy/mosquitto/acl) · [ACL contract test](deploy/tests/test_broker_security.py)
+**Production profile.** WildFly is the only public service. Port 80 serves ACME and redirects. Port 443 serves HTTPS with HSTS. The broker binds to loopback for local simulator access and uses per-device accounts and scoped service ACLs. MongoDB access uses a DB-scoped application account. Host and GitHub environments supply secrets. [Broker ACL](deploy/mosquitto/acl) · [ACL contract test](deploy/tests/test_broker_security.py)
 
 **Local profiles:** the development brokers in `iot/broker/` accept anonymous connections and bind to `127.0.0.1` only. The local HTTPS profile is described in the [HTTPS guide](docs/https-pwa/README.md).
 

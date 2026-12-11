@@ -15,7 +15,7 @@ if [ "${VERSION_ID:-}" != "26.04" ]; then
 fi
 
 apt-get update
-apt-get install -y --no-install-recommends docker.io docker-compose-v2 certbot openssl curl dnsutils ufw
+apt-get install -y --no-install-recommends docker.io docker-compose-v2 certbot openssl curl dnsutils ufw python3
 systemctl enable --now docker
 usermod -aG docker "$deploy_user"
 

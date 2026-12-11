@@ -1,5 +1,5 @@
 // Exact static allowlist only: no API, WebSocket, session, CSV or measurement caching.
-const CACHE = 'smartcare-patient-static-v13';
+const CACHE = 'smartcare-patient-static-v14';
 const STATIC = [
   'index.html', 'portal.mjs', '../frontoffice/measurements-adapter.mjs',
   '../frontoffice/history.mjs', '../frontoffice/server-history.mjs',

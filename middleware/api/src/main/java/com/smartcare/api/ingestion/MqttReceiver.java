@@ -15,7 +15,6 @@ import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 
 import java.time.Instant;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -34,22 +33,17 @@ public class MqttReceiver {
 
     static final long DEFAULT_RECONNECT_DELAY_MS = 5_000L;
     private static final long CONNECT_TIMEOUT_MS = 10_000L;
-    private static final int MAX_PREDICTION_ATTEMPTS = 3;
     private static final Logger LOG = Logger.getLogger(MqttReceiver.class.getName());
 
     private final IngestionConfig config;
     private final MeasurementMessageHandler handler;
     private final IngestionCounters counters;
     private final DetectionEventHandler detectorEvents;
-    private final PredictionMessageHandler predictions;
+    private final PredictionSubscriber predictionSubscriber;
     private final SequenceTracker sequences;
     private final long reconnectDelayMs;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean reconnectScheduled = new AtomicBoolean();
-    private final ArrayBlockingQueue<PredictionAttempt> predictionQueue = new ArrayBlockingQueue<>(128);
-
-    private record PredictionAttempt(byte[] payload, int attempts, long dueNanos) { }
-
     private volatile MqttAsyncClient client;
     private ScheduledExecutorService scheduler;
 
@@ -58,7 +52,7 @@ public class MqttReceiver {
         this.handler = null;
         this.counters = null;
         this.detectorEvents = null;
-        this.predictions = null;
+        this.predictionSubscriber = null;
         this.sequences = null;
         this.reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS;
     }
@@ -89,7 +83,7 @@ public class MqttReceiver {
         this.handler = handler;
         this.counters = counters;
         this.detectorEvents = detectorEvents;
-        this.predictions = predictions;
+        this.predictionSubscriber = predictions == null ? null : new PredictionSubscriber(config, predictions);
         this.sequences = sequences;
         this.reconnectDelayMs = reconnectDelayMs;
     }
@@ -106,7 +100,7 @@ public class MqttReceiver {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        scheduler = Executors.newScheduledThreadPool(predictions == null ? 1 : 2, runnable -> {
+        scheduler = Executors.newScheduledThreadPool(predictionSubscriber == null ? 1 : 2, runnable -> {
             Thread thread = new Thread(runnable, "mqtt-receiver");
             thread.setDaemon(true);
             return thread;
@@ -115,8 +109,9 @@ public class MqttReceiver {
         if (detectorEvents != null) {
             scheduler.scheduleWithFixedDelay(this::publishPendingNotifications, 250, 250, TimeUnit.MILLISECONDS);
         }
-        if (predictions != null) {
-            scheduler.scheduleWithFixedDelay(this::persistPredictions, 250, 250, TimeUnit.MILLISECONDS);
+        if (predictionSubscriber != null) {
+            scheduler.scheduleWithFixedDelay(predictionSubscriber::connectIfNeeded, 0, reconnectDelayMs,
+                    TimeUnit.MILLISECONDS);
         }
     }
 
@@ -144,6 +139,9 @@ public class MqttReceiver {
         ScheduledExecutorService currentScheduler = scheduler;
         if (currentScheduler != null) {
             currentScheduler.shutdownNow();
+        }
+        if (predictionSubscriber != null) {
+            predictionSubscriber.close();
         }
     }
 
@@ -182,9 +180,6 @@ public class MqttReceiver {
             current.subscribe(config.topic(), config.qos()).waitForCompletion(CONNECT_TIMEOUT_MS);
             if (detectorEvents != null) {
                 current.subscribe(DetectionEventHandler.EVENTS_TOPIC, 1).waitForCompletion(CONNECT_TIMEOUT_MS);
-            }
-            if (predictions != null) {
-                current.subscribe(PredictionMessageHandler.PREDICTIONS_TOPIC, 1).waitForCompletion(CONNECT_TIMEOUT_MS);
             }
             counters.setConnected(true);
             LOG.info("Subscribed to " + config.topic() + " with QoS " + config.qos());
@@ -233,14 +228,6 @@ public class MqttReceiver {
                 }
                 return;
             }
-            if (predictions != null && PredictionMessageHandler.PREDICTIONS_TOPIC.equals(topic)) {
-                byte[] payload = message.getPayload();
-                if (payload.length <= PredictionMessageHandler.MAX_PAYLOAD_BYTES
-                        && !predictionQueue.offer(new PredictionAttempt(payload, 0, System.nanoTime()))) {
-                    LOG.warning("Prediction persistence queue full");
-                }
-                return;
-            }
             counters.messageReceived();
             try {
                 IngestionResult result = handler.handle(topic, message.getPayload());
@@ -271,28 +258,6 @@ public class MqttReceiver {
 
         @Override
         public void deliveryComplete(IMqttDeliveryToken token) {
-        }
-    }
-
-    private void persistPredictions() {
-        int batch = Math.min(predictionQueue.size(), 8);
-        for (int i = 0; i < batch; i++) {
-            PredictionAttempt pending = predictionQueue.poll();
-            if (pending == null) return;
-            if (System.nanoTime() - pending.dueNanos() < 0) {
-                if (!predictionQueue.offer(pending)) LOG.warning("Prediction persistence queue full during retry");
-                continue;
-            }
-            try {
-                predictions.handle(pending.payload());
-            } catch (RuntimeException e) {
-                int attempts = pending.attempts() + 1;
-                long delay = TimeUnit.MILLISECONDS.toNanos(250L << attempts);
-                if (attempts >= MAX_PREDICTION_ATTEMPTS || !predictionQueue.offer(
-                        new PredictionAttempt(pending.payload(), attempts, System.nanoTime() + delay))) {
-                    LOG.warning("Prediction persistence retries exhausted: " + e.getClass().getSimpleName());
-                }
-            }
         }
     }
 

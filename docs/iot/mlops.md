@@ -63,11 +63,21 @@ FastAPI serves `POST /predict` on the private ML network. The request has a boun
 
 The MQTT worker keys a window by device, boot and trusted assignment. Missing measurements, unsuitable quality and gaps break windows. Duplicate or out-of-order input is discarded. Defaults are 256 buffers, 128 queued messages, 8 KiB per message, 120 seconds for buffer lifetime and measurement staleness, and three attempts with bounded exponential backoff and jitter. `SMARTCARE_ML_MAX_BUFFERS`, `SMARTCARE_ML_MAX_QUEUE`, `SMARTCARE_ML_MAX_MQTT_BYTES`, `SMARTCARE_ML_BUFFER_TTL_SECONDS`, `SMARTCARE_ML_STALE_SECONDS` and `SMARTCARE_ML_MAX_ATTEMPTS` expose those limits. `SMARTCARE_ML_WINDOW_SIZE` must match the active feature contract. A full queue drops new ML work and increments a metric. The outcome ID is stable across publishes of the same window and MongoDB deduplicates it.
 
-The API records a measurement's pending MQTT notification in the same MongoDB insert and retries in bounded batches. The pending marker is cleared after broker acknowledgement. A crash between publish and marker clearance can redeliver the same reading. Existing historical documents have no marker and stay out of the queue. The worker retries broker publication, and the API retries transient prediction writes in a separate bounded in-memory queue. Prediction retries can be exhausted or lost on process termination. The durable measurement outbox ends at broker acknowledgement, so downstream availability and queue health remain operational signals. Investigate sustained backlog or retry exhaustion before treating a prediction history as complete.
+The API records a measurement's pending MQTT notification in the same MongoDB insert and retries in bounded batches. It clears the marker after broker acknowledgement. A crash between publish and marker clearance can redeliver the reading. A dedicated prediction subscriber uses a persistent QoS 1 session. It acknowledges after a journalled MongoDB write, an idempotent duplicate, or a terminal validation rejection. A storage exception leaves the delivery unacknowledged for broker redelivery after reconnect or WAR restart. Raw ingestion and rule detection use independent processing. Broker queue limits, session expiry, persistence flush intervals, and the worker's bounded volatile input state still limit availability through prolonged outages or a broker crash.
+
+The academic scope describes 60-second windows, ten-second stride, approximate
+60/20/20 recording splits, baseline-calibrated features, an initial p99
+threshold, and DVC. This implementation uses a five-second window, one-second
+stride, approximate 70/15/15 partitions, the shared ten-feature schema, and
+BIDMC validation p95. Checksummed manifests and MLflow establish provenance
+for the engineering experiments. DVC and any accepted deviations still
+require confirmation. The BIDMC Open Data Commons Attribution licence
+requires citation and attribution. Keep downloaded data and run outputs in
+local or approved artifact storage. [PhysioNet source](https://physionet.org/content/bidmc/1.0.0/)
 
 ## Monitoring and drift
 
-Minimal production monitoring uses the existing public HTTPS health endpoint, operator-only container health and resource checks, plus the optional inference containers' private metrics. The Grafana overlay is for development and off-host staging. Replace the API probe target with the trusted HTTPS endpoint for that environment if needed. Prometheus, the blackbox exporter and service metrics are internal. Grafana binds to loopback and uses an operator-supplied password.
+Minimal production monitoring uses the public HTTPS health endpoint, operator-only container health and resource checks, and optional private inference metrics. The Grafana overlay is for development and staging. Add the staging HTTPS URL to `deploy/monitoring/api-targets.yml` when its certificate is trusted by the probe. Prometheus and the probe have no published ports. Grafana binds to loopback and uses an operator-supplied password.
 
 ```bash
 export SMARTCARE_GRAFANA_PASSWORD="${SMARTCARE_GRAFANA_PASSWORD:?set a development password}"

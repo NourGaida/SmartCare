@@ -1,6 +1,6 @@
 # Python workers: the rule detector (default command), the ML shadow API and consumer,
 # and the MQTT simulator for demos. Build from the repository root.
-ARG PYTHON_IMAGE=python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
+ARG PYTHON_IMAGE=python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 FROM ${PYTHON_IMAGE}
 
 ARG WITH_ML=false
@@ -16,6 +16,15 @@ RUN pip install --no-cache-dir -r /tmp/requirements-workers.txt \
       && pip install --no-cache-dir -r /tmp/requirements-ml-runtime.txt; \
     fi \
  && rm -f /tmp/requirements-*.txt
+
+# Apply available Debian fixes and keep the Python installer out of the runtime.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends --only-upgrade \
+      libc-bin libc6 libssl3t64 libzstd1 openssl openssl-provider-legacy \
+ && rm -rf /var/lib/apt/lists/* \
+ && python -m pip check \
+ && python -m pip uninstall --yes pip \
+ && rm -rf /usr/local/lib/python3.13/ensurepip
 
 COPY --chown=root:root iot/detection/*.py /app/iot/detection/
 COPY --chown=root:root iot/simulator/simulator.py /app/iot/simulator/simulator.py

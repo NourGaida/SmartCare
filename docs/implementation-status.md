@@ -50,6 +50,10 @@ and rollback. The local overlay used cached MongoDB 8.3.17 because the pinned 8.
 failed. A separate trusted-HTTPS Windows demo is running for user observation. Real-provider
 browser delivery remains **UNVERIFIED**. [Details](evidence/2026-12-07-web-push/local-run.md).
 
+## December 7 MLOps checkpoint
+
+See the [recovered report](mlops-release-report.md) for validation scoped to the separate-JVM staging checkout.
+
 ## Legend
 `PASS` verified with evidence · `PARTIAL` partly done · `FAIL` broken · `NOT IMPLEMENTED` · `BLOCKED` needs external access · `NOT VERIFIED` done but not yet exercised.
 
