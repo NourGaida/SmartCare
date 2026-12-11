@@ -3,7 +3,10 @@
 [extend]
 useDefault = true
 
-[[allowlists]]
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
 description = "RFC 8291 Appendix A published Web Push test vectors"
 condition = "AND"
 regexTarget = "secret"
