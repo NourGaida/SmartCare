@@ -619,7 +619,8 @@ for (const app of ['frontoffice', 'backoffice']) {
     assert.deepEqual(runtime.opened, [runtime.scope + '#alerts']);
     const source = readFileSync(new URL('../' + app + '/sw.js', import.meta.url), 'utf8');
     assert.match(source, /\.\.\/shared\/push\.mjs/);
-    assert.match(source, app === 'frontoffice' ? /smartcare-patient-static-v13/ : /smartcare-supervision-static-v12/);
+    assert.match(source, app === 'frontoffice' ? /smartcare-patient-static-v14/ : /smartcare-supervision-static-v13/);
+    assert.match(source, /\.\.\/shared\/predictions\.mjs/);
   });
 
   test(`${app} root-hosted PWA clicks keep their own origin and scope`, async () => {

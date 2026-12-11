@@ -39,12 +39,25 @@ cat > "$work/bin/openssl" <<'EOF'
 #!/bin/sh
 set -eu
 case "$1 $2" in
+  'verify -purpose')
+    [ "${TEST_INVALID_CHAIN:-}" != yes ] ;;
   'pkcs12 -export')
     while [ "$1" != -out ]; do shift; done
     printf 'new' > "$2" ;;
-  'x509 -in') printf 'fingerprint\n' ;;
-  's_client -connect') cat >/dev/null; printf 'certificate\n' ;;
-  'x509 -noout') cat >/dev/null; printf '%s\n' "${TEST_FINGERPRINT:-fingerprint}" ;;
+  'pkcs12 -in') printf 'certificate\n' ;;
+  'x509 -in')
+    case "$*" in
+      *subjectAltName*) [ "${TEST_NO_SAN:-}" = yes ] || printf 'DNS:example.invalid\n' ;;
+      *) printf 'fingerprint\n' ;;
+    esac ;;
+  's_client -connect') cat >/dev/null; printf 'served\n' ;;
+  'x509 -noout')
+    input=$(cat)
+    case "$input" in
+      served) printf '%s\n' "${TEST_FINGERPRINT:-fingerprint}" ;;
+      certificate) printf 'fingerprint\n' ;;
+      *) exit 1 ;;
+    esac ;;
 esac
 EOF
 cat > "$work/bin/docker" <<'EOF'
@@ -60,7 +73,7 @@ install="$repo/deploy/scripts/install-certificate.sh"
 keystore="$SMARTCARE_DATA_DIR/tls/keystore.p12"
 bash "$install"
 test "$(cat "$keystore")" = new
-for failure in 'TEST_FINGERPRINT=mismatch' 'TEST_FAIL_RELOAD=yes'; do
+for failure in 'TEST_FINGERPRINT=mismatch' 'TEST_FAIL_RELOAD=yes' 'TEST_INVALID_CHAIN=yes' 'TEST_NO_SAN=yes'; do
   printf 'previous' > "$keystore"
   if env "$failure" bash "$install"; then exit 1; fi
   test "$(cat "$keystore")" = previous

@@ -15,21 +15,38 @@
 #   SMARTCARE_DATA_DIR      default /srv/smartcare
 #   SMARTCARE_PUBLIC_HOST   host name in the certificate (checks run against 127.0.0.1)
 #   SMARTCARE_BASE_URL      override the checked base URL (default https://<host>)
-#   SMARTCARE_VERIFY_TLS    "false" accepts the bootstrap self-signed certificate
+#   SMARTCARE_SMOKE_CA      trust a private CA in the isolated localhost smoke
+#   SMARTCARE_RUNTIME_ROOT  verified production checkout used to start Compose
 #   DEPLOY_TIMEOUT_SECONDS  default 300
 set -Eeuo pipefail
 
 bundle="${1:?usage: deploy-release.sh <bundle-dir>}"
-data="${SMARTCARE_DATA_DIR:-/srv/smartcare}"
+here="$(cd "$(dirname "$0")" && pwd)"
+data=$(realpath -m "${SMARTCARE_DATA_DIR:-/srv/smartcare}")
 deployments="$data/deployments"
 releases="$data/releases"
 timeout="${DEPLOY_TIMEOUT_SECONDS:-300}"
 host="${SMARTCARE_PUBLIC_HOST:-localhost}"
 base="${SMARTCARE_BASE_URL:-https://$host}"
+if [ "${SMARTCARE_RELEASE_SMOKE:-false}" = true ]; then
+  runner_temp=$(realpath -m "${RUNNER_TEMP:?missing smoke workspace}")
+  [[ "${CI:-}" == true && "$host" == localhost && "$base" == https://localhost && "$data" == "$runner_temp/"* ]] ||
+    { echo "Smoke release requires a disposable localhost CI workspace" >&2; exit 1; }
+else
+  [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "$base" == "https://$host" ]] ||
+    { echo "Public release requires the configured HTTPS hostname" >&2; exit 1; }
+fi
 # Checks always target this host directly, never an outbound proxy.
 curl_opts=(--silent --show-error --max-time 10 --noproxy '*')
 [[ "$base" == https://"$host"* ]] && curl_opts+=(--resolve "$host:443:127.0.0.1")
-[ "${SMARTCARE_VERIFY_TLS:-true}" = "false" ] && curl_opts+=(--insecure)
+if [ "${SMARTCARE_RELEASE_SMOKE:-false}" = true ]; then
+  curl_opts+=(--cacert "${SMARTCARE_SMOKE_CA:?missing smoke CA}")
+  # A disposable runner may share the staging network instead of binding host port 443.
+  if [ -n "${SMARTCARE_SMOKE_CONTAINER:-}" ]; then
+    [[ "$SMARTCARE_SMOKE_CONTAINER" =~ ^[a-z0-9-]+$ ]] || exit 2
+    curl_opts+=(--connect-to "localhost:443:$SMARTCARE_SMOKE_CONTAINER:8443")
+  fi
+fi
 
 log() { printf '%s deploy-release: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 die() { log "ERROR: $*"; exit 1; }
@@ -37,11 +54,15 @@ die() { log "ERROR: $*"; exit 1; }
 # --- 1. Validate the bundle --------------------------------------------------------------
 [ -d "$bundle" ] || die "bundle directory not found: $bundle"
 ( cd "$bundle" && sha256sum --check --strict --quiet SHA256SUMS ) || die "checksum verification failed"
-war_in() { find "$1" -maxdepth 1 -name "$2-*.war" | sort | tail -n1; }
+for file in api-1.0.war iam-1.0.war core-1.0.jar release.json; do
+  [ -s "$bundle/$file" ] || die "bundle missing $file"
+  grep -qE "^[0-9a-f]{64} [ *]${file//./\\.}$" "$bundle/SHA256SUMS" || die "checksum missing for $file"
+done
+war_in() { printf '%s/%s-1.0.war\n' "$1" "$2"; }
 api_war=$(war_in "$bundle" api)
 iam_war=$(war_in "$bundle" iam)
 [ -s "$api_war" ] && [ -s "$iam_war" ] || die "bundle must contain api-*.war and iam-*.war"
-sha=$(sed -n 's/.*"commit" *: *"\([0-9a-f]\{7,40\}\)".*/\1/p' "$bundle/release.json" | head -n1)
+sha=$(python3 -c 'import json, re, sys; sha=json.load(sys.stdin)["commit"]; assert re.fullmatch(r"[0-9a-f]{40}", sha); print(sha)' < "$bundle/release.json")
 [ -n "$sha" ] || die "release.json has no commit"
 if [ -n "${EXPECTED_SHA:-}" ] && [ "$sha" != "$EXPECTED_SHA" ]; then
   die "bundle commit $sha does not match expected $EXPECTED_SHA"
@@ -55,21 +76,33 @@ flock --nonblock 9 || die "another deployment is running"
 previous=""
 [ -L "$releases/current" ] && previous=$(readlink -f "$releases/current")
 target="$releases/$sha"
-if [ "$previous" = "$(readlink -f "$target" 2>/dev/null || true)" ] && [ -n "$previous" ]; then
-  log "commit $sha is already the current release; re-verifying only"
+scratch=$(mktemp -d "$releases/.staging.XXXXXX")
+staged="$scratch/bundle"
+trap 'rm -f -- "$scratch/headers" "$staged"/{api-1.0.war,iam-1.0.war,core-1.0.jar,SHA256SUMS,release.json,runtime.json}; if [ -d "$staged" ]; then rmdir -- "$staged"; fi; rmdir -- "$scratch"' EXIT
+if [ "${SMARTCARE_RELEASE_SMOKE:-false}" != true ]; then
+  python3 "$here/release-manifest.py" verify "$bundle" "${SMARTCARE_RUNTIME_ROOT:?set the verified Compose checkout}"
 fi
-if [ "$(readlink -f "$bundle")" != "$(readlink -f "$target" 2>/dev/null || true)" ]; then
-  rm -rf "$target"; mkdir -p "$target"
-  cp -f "$bundle"/*.war "$bundle/release.json" "$bundle/SHA256SUMS" "$target/"
-  cp -f "$bundle"/*.jar "$target/" 2>/dev/null || true
+if [ -e "$target" ]; then
+  cmp -s "$bundle/SHA256SUMS" "$target/SHA256SUMS" || die "release $sha already exists with different artifacts"
+  ( cd "$target" && sha256sum --check --strict --quiet SHA256SUMS ) || die "archived release is damaged"
+  if [ "${SMARTCARE_RELEASE_SMOKE:-false}" != true ]; then
+    cmp -s "$bundle/runtime.json" "$target/runtime.json" || die "release $sha has a different runtime manifest"
+  fi
+else
+  mkdir "$staged"
+  for file in api-1.0.war iam-1.0.war core-1.0.jar SHA256SUMS release.json; do
+    cp -- "$bundle/$file" "$staged/$file"
+  done
+  if [ -f "$bundle/runtime.json" ]; then cp -- "$bundle/runtime.json" "$staged/runtime.json"; fi
+  mv -T -- "$staged" "$target"
 fi
 
 # --- helpers -------------------------------------------------------------------------------
 install_app() {   # install_app <name> <war>  (name: api|iam)
   local name="smartcare-$1.war" war="$2"
-  rm -f "$deployments/$name".{deployed,failed,undeployed,skipdeploy,isdeploying,isundeploying,pending,dodeploy}
-  cp -f "$war" "$deployments/.$name.partial"
-  mv -f "$deployments/.$name.partial" "$deployments/$name"
+  rm -f "$deployments/$name".{deployed,failed,undeployed,skipdeploy,isdeploying,isundeploying,pending,dodeploy} &&
+  cp -f "$war" "$deployments/.$name.partial" &&
+  mv -f "$deployments/.$name.partial" "$deployments/$name" &&
   touch "$deployments/$name.dodeploy"
 }
 
@@ -90,9 +123,13 @@ expect() {        # expect <status> <path> [grep-pattern] [extra curl args...]
   local want="$1" path="$2" pattern="${3:-}"; shift 3 || shift $#
   local body status
   for _ in $(seq 1 30); do
-    body=$(curl "${curl_opts[@]}" --dump-header /tmp/smartcare-headers.$$ --write-out '\n%{http_code}' "$@" "$base$path" 2>/dev/null || true)
+    if ! body=$(curl "${curl_opts[@]}" --dump-header "$scratch/headers" --write-out '\n%{http_code}' "$@" "$base$path" 2>/dev/null); then
+      sleep 2
+      continue
+    fi
     status="${body##*$'\n'}"; body="${body%$'\n'*}"
-    if [ "$status" = "$want" ] && { [ -z "$pattern" ] || grep -qE "$pattern" <<<"$body"; }; then
+    if [ "$status" = "$want" ] && { [ -z "$pattern" ] || grep -qE "$pattern" <<<"$body"; } &&
+       grep -qiE '^strict-transport-security: *max-age=[1-9][0-9]*' "$scratch/headers"; then
       return 0
     fi
     sleep 2
@@ -104,6 +141,7 @@ expect() {        # expect <status> <path> [grep-pattern] [extra curl args...]
 verify_release() {
   expect 200 /smartcare/api/health '"status":"ok"' &&
   expect 200 /smartcare/api/health/database '"status":"ok"' &&
+  expect 200 /smartcare/api/health/ingestion '"connected":true' &&
   expect 200 /iam/api/health/ready '"status":"ok"' &&
   expect 200 /smartcare/frontends/frontoffice/ '<html' &&
   expect 200 /smartcare/frontends/backoffice/ '<html' &&
@@ -111,22 +149,20 @@ verify_release() {
   # A made-up cookie must reach IAM through the private introspection call and come back
   # 401. A 503 here means API cannot reach IAM or the service tokens differ.
   expect 401 /smartcare/api/patients '' --cookie 'SMARTCARE_SESSION=release-probe-not-a-session' &&
-  expect 404 /iam/api/internal/sessions/introspect '' || return 1
-  if [[ "$base" == https://* ]] && ! grep -qi '^strict-transport-security:' /tmp/smartcare-headers.$$; then
-    log "HSTS header missing on HTTPS responses"; return 1
-  fi
+  expect 404 /iam/api/internal/sessions/introspect ''
 }
 
 install_pair() {  # install_pair <release-dir>
-  install_app iam "$(war_in "$1" iam)"
-  install_app api "$(war_in "$1" api)"
+  install_app iam "$(war_in "$1" iam)" &&
+  install_app api "$(war_in "$1" api)" &&
   wait_deployed iam && wait_deployed api
 }
 
 rollback() {
   trap - ERR
-  if [ -z "$previous" ] || [ -z "$(war_in "$previous" api)" ] || [ "$previous" = "$(readlink -f "$target")" ]; then
-    log "no previous release to restore (first deployment); leaving failure markers for diagnosis"
+  if [ -z "$previous" ] || [ ! -s "$(war_in "$previous" api)" ] || [ ! -s "$(war_in "$previous" iam)" ]; then
+    log "no previous release to restore; removing the candidate WARs from the deployment scanner"
+    rm -f "$deployments"/smartcare-{api,iam}.war{,.dodeploy}
     exit 1
   fi
   log "restoring previous release $(basename "$previous")"
@@ -141,18 +177,28 @@ rollback() {
 
 # --- 3. Install, verify, activate ---------------------------------------------------------
 log "deploying commit $sha (previous: $([ -n "$previous" ] && basename "$previous" || echo none))"
+if [ "$previous" = "$target" ]; then
+  for app in api iam; do
+    cmp -s "$deployments/smartcare-$app.war" "$(war_in "$target" "$app")" || die "installed $app WAR differs from the current release"
+  done
+  verify_release
+  if [ "${SMARTCARE_RELEASE_SMOKE:-false}" != true ]; then bash "$here/verify-release-health.sh" "$host"; fi
+  log "RELEASE VERIFIED: $sha"
+  exit 0
+fi
 trap rollback ERR
 install_pair "$target"
 verify_release
-trap - ERR
+if [ "${SMARTCARE_RELEASE_SMOKE:-false}" != true ]; then bash "$here/verify-release-health.sh" "$host"; fi
 
 ln -sfn "$target" "$releases/.current.new"
 mv -T "$releases/.current.new" "$releases/current"
+trap - ERR
 printf '%s deployed=%s\n' "$(date -u +%FT%TZ)" "$sha" >> "$releases/history.log"
-rm -f /tmp/smartcare-headers.$$
 
 # Keep the five most recent releases (never the current one).
 ls -1dt "$releases"/*/ 2>/dev/null | tail -n +6 | while read -r old; do
-  [ "$(readlink -f "$old")" = "$(readlink -f "$releases/current")" ] || rm -rf "$old"
+  [[ "$old" =~ /[0-9a-f]{40}/$ && "${old%/}" != "$target" && "${old%/}" != "$previous" && ! -L "${old%/}" ]] || continue
+  rm -rf -- "$old"
 done
 log "DEPLOYMENT SUCCESS: $sha"

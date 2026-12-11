@@ -1,0 +1,11 @@
+# Restrict the exception to the two public RFC 8291 Appendix A vectors
+# in their exact fixture files. All other content uses the default rules.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "RFC 8291 Appendix A published Web Push test vectors"
+condition = "AND"
+regexTarget = "secret"
+paths = ["(^|/)deploy/tests/push/fake-push\\.test\\.mjs$", "(^|/)middleware/api/src/test/java/com/smartcare/api/push/PushFixtures\\.java$"]
+regexes = ["^q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94$", "^BTBZMqHH6r4Tts7J_aSIgg$"]

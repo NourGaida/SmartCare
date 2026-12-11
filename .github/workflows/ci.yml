@@ -255,8 +255,10 @@ jobs:
 
       - name: Lint deployment scripts
         run: |
-          for f in deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/push/*.sh; do bash -n "$f"; done
-          shellcheck --severity=error deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/push/*.sh
+          for f in deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/*.sh deploy/tests/push/*.sh; do bash -n "$f"; done
+          shellcheck --severity=error deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/*.sh deploy/tests/push/*.sh
+          bash deploy/tests/release-health.sh
+          python3 -m unittest discover -s deploy/tests -p test_release_manifest.py
 
       - name: Test Certbot hook construction and keystore restoration
         run: bash deploy/tests/certificate-hook.sh
@@ -308,7 +310,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/smartcare-scan"
           tar -xf "$RUNNER_TEMP/smartcare-scan.tar" -C "$RUNNER_TEMP/smartcare-scan"
           docker run --rm -v "$RUNNER_TEMP/smartcare-scan:/src:ro" -v "$PWD/scan-results:/out" \
-            ghcr.io/gitleaks/gitleaks:v8.30.1 dir /src --redact=100 --report-format json --report-path /out/gitleaks.json
+            ghcr.io/gitleaks/gitleaks:v8.30.1 dir /src --config /src/.gitleaks.toml \
+              --redact=100 --report-format json --report-path /out/gitleaks.json
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -366,7 +369,11 @@ jobs:
           echo "COMPOSE=docker compose --env-file deploy/versions.env --env-file $data/smartcare.env -f deploy/docker-compose.yml -f deploy/tests/push/compose.yml" >> "$GITHUB_ENV"
 
       - name: Generate throwaway VAPID, browser keys and isolated HTTPS trust
-        run: bash deploy/tests/push/prepare-ci.sh
+        run: |
+          bash deploy/tests/push/prepare-ci.sh
+          bash deploy/tests/prepare-native-tls.sh
+          sudo chown 1000 "$SMARTCARE_DATA_DIR/tls/keystore.p12"
+          echo "SMARTCARE_SMOKE_CA=$SMARTCARE_DATA_DIR/tls/ca.crt" >> "$GITHUB_ENV"
 
       - name: Broker accounts (service accounts + one device)
         # The runner's sudo ignores -E, so pass the one variable the script needs explicitly.
@@ -378,7 +385,7 @@ jobs:
       - name: Deploy the bundle with the production script
         run: |
           set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
-          SMARTCARE_VERIFY_TLS=false EXPECTED_SHA="$GITHUB_SHA" deploy/scripts/deploy-release.sh release
+          SMARTCARE_RELEASE_SMOKE=true EXPECTED_SHA="$GITHUB_SHA" deploy/scripts/deploy-release.sh release
 
       - name: End-to-end patient flow through IAM, API and direct MQTT ingestion
         run: |
@@ -386,7 +393,7 @@ jobs:
           set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
           base=https://localhost
           jar=$(mktemp)
-          c() { curl -sS --insecure --noproxy '*' --max-time 15 --cookie "$jar" --cookie-jar "$jar" "$@"; }
+          c() { curl -sS --cacert "$SMARTCARE_SMOKE_CA" --noproxy '*' --max-time 15 --cookie "$jar" --cookie-jar "$jar" "$@"; }
           json() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 
           echo "signup and login through /iam"
@@ -478,6 +485,7 @@ jobs:
             sleep 2
           done
           c -f "$base/smartcare/api/ml/model-status" | json '["available"]' | grep -qx True
+          docker exec smartcare-ml-api python -c 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:8001/model-info", timeout=3).read().decode())' > "$RUNNER_TEMP/tested-model.json"
           $COMPOSE run --rm --no-deps -w /app/iot/simulator detector \
             python simulator.py --host smartcare-mosquitto --scenario normal \
             --device-id sc-ci-001 --username sc-ci-001 --password "$DEVICE_PASSWORD"
@@ -509,10 +517,12 @@ jobs:
       - name: HTTPS, HSTS and redirect behaviour of the native listener
         run: |
           set -euo pipefail
-          h() { curl -sS --insecure --noproxy '*' -o /dev/null -D - "$@" | tr -d '\r'; }
-          h http://localhost/smartcare/frontends/frontoffice/ | tee http.txt
+          h() { curl -sS --cacert "$SMARTCARE_SMOKE_CA" --noproxy '*' -o /dev/null -D - "$@" | tr -d '\r'; }
+          h 'http://localhost/smartcare/frontends/frontoffice/?smoke=redirect' > http.txt
           grep -qE '^HTTP/[0-9.]+ 30[1278]' http.txt
-          grep -qi '^location: https://localhost/smartcare/frontends/frontoffice/' http.txt
+          grep -qix 'location: https://localhost/smartcare/frontends/frontoffice/?smoke=redirect' http.txt
+          curl -fsSL --max-redirs 2 --max-time 10 --noproxy '*' --cacert "$SMARTCARE_SMOKE_CA" \
+            -o /dev/null 'http://localhost/smartcare/frontends/frontoffice/?smoke=redirect'
           # Every response is captured to a file before grep reads it: under pipefail,
           # "producer | grep -q" fails at random when grep exits on the first match while the
           # producer is still writing ("tr: write error: Broken pipe").
@@ -521,11 +531,13 @@ jobs:
             grep -qi '^strict-transport-security: max-age=' hsts.txt || { echo "::error::no HSTS on $path"; exit 1; }
           done
           h https://localhost/ > root.txt
-          grep -qi '^location: /smartcare/frontends/frontoffice/' root.txt
+          grep -qix 'location: /smartcare/frontends/frontoffice/' root.txt
           h -X POST https://localhost/iam/api/internal/sessions/introspect > introspect.txt
           grep -qE '^HTTP/[0-9.]+ 404' introspect.txt
-          echo | openssl s_client -connect localhost:443 -tls1_3 > tls13.txt 2>/dev/null
-          grep -q 'TLSv1.3' tls13.txt
+          for version in tls1_2 tls1_3; do
+            openssl s_client -connect localhost:443 -servername localhost -verify_hostname localhost \
+              -verify_return_error -CAfile "$SMARTCARE_SMOKE_CA" "-$version" </dev/null >/dev/null
+          done
           # Accepted means: openssl completes the handshake AND reports a cipher (as before).
           # A refused handshake exits non-zero and may still print "Cipher is (NONE)".
           if echo | openssl s_client -connect localhost:443 -tls1_1 > tls11.txt 2>/dev/null && grep -q 'Cipher is' tls11.txt; then
@@ -536,17 +548,50 @@ jobs:
         run: |
           set -euo pipefail
           set -a; . "$SMARTCARE_DATA_DIR/smartcare.env"; set +a
+          export SMARTCARE_RELEASE_SMOKE=true
+          deploy/scripts/deploy-release.sh release
           cp -r release broken
           printf 'not a war' > broken/api-1.0.war
           sed -i "s/$GITHUB_SHA/0000000000000000000000000000000000000000/" broken/release.json
           (cd broken && sha256sum core-1.0.jar api-1.0.war iam-1.0.war release.json > SHA256SUMS)
-          if SMARTCARE_VERIFY_TLS=false deploy/scripts/deploy-release.sh broken; then
+          if deploy/scripts/deploy-release.sh broken; then
             echo "::error::a broken release was accepted"; exit 1
           fi
           test "$(basename "$(readlink -f "$SMARTCARE_DATA_DIR/releases/current")")" = "$GITHUB_SHA"
-          curl -fsS --insecure --noproxy '*' https://localhost/smartcare/api/health > health.json
+          curl -fsS --cacert "$SMARTCARE_SMOKE_CA" --noproxy '*' https://localhost/smartcare/api/health > health.json
           grep -q '"status":"ok"' health.json
           grep -q "rollback-from=0000000000000000000000000000000000000000 restored=$GITHUB_SHA" "$SMARTCARE_DATA_DIR/releases/history.log"
+
+      - name: Record validated runtime and export the tested application images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          python3 deploy/scripts/release-manifest.py capture release "$GITHUB_WORKSPACE" --tested-model "$RUNNER_TEMP/tested-model.json"
+          mapfile -t images < <(python3 -c 'import json; m=json.load(open("release/runtime.json"))["images"]; print(*(m[k] for k in ("wildfly","detector","ml-api")),sep="\n")')
+          test "${#images[@]}" -eq 3
+          docker image save "${images[@]}" | gzip -1 > runtime-images.tar.gz
+          sha256sum runtime-images.tar.gz > release/runtime-images.sha256
+
+      - name: Publish exact-SHA runtime manifest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartcare-runtime-${{ github.sha }}
+          path: |
+            release/runtime.json
+            release/runtime-images.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish tested runtime images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartcare-runtime-images-${{ github.sha }}
+          path: runtime-images.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Container logs
         if: failure()
