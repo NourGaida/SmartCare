@@ -259,6 +259,7 @@ jobs:
           shellcheck --severity=error deploy/scripts/*.sh deploy/wildfly/entrypoint.sh deploy/tests/*.sh deploy/tests/push/*.sh
           bash deploy/tests/release-health.sh
           python3 -m unittest discover -s deploy/tests -p test_release_manifest.py
+          python3 -m unittest deploy.tests.test_check_trivy_report -v
 
       - name: Test Certbot hook construction and keystore restoration
         run: bash deploy/tests/certificate-hook.sh
@@ -566,7 +567,8 @@ jobs:
             docker run --rm -v "$rootfs:/scan:ro" -v "$PWD/scan-results:/out" \
               -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" aquasec/trivy:0.69.3 rootfs --timeout 15m \
               --no-progress --scanners vuln --severity HIGH,CRITICAL \
-              --exit-code 1 --format json --output "/out/$role.json" /scan || failed=1
+              --format json --output "/out/$role.json" /scan || failed=1
+            python3 deploy/scripts/check-trivy-report.py "scan-results/$role.json" || failed=1
           done
           exit "$failed"
 
